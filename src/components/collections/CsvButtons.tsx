@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useRef, useState, type ChangeEvent } from "react";
 import { trpc } from "@/trpc/client";
 
@@ -42,7 +43,7 @@ export function ExportButton({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка экспорта");
+      setError(errorReason(e, "Ошибка экспорта"));
     } finally {
       setBusy(false);
     }
@@ -81,7 +82,7 @@ export function ImportButton({
       utils.entry.list.invalidate();
       onDone?.(res);
     },
-    onError: (e) => setState(`Ошибка: ${e.message}`),
+    onError: (e) => setState(`Ошибка: ${errorReason(e)}`),
   });
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {

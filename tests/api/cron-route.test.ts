@@ -23,7 +23,7 @@ function req(auth = "Bearer s3cr3t") {
 beforeEach(() => {
   vi.clearAllMocks();
   process.env.CRON_SECRET = "s3cr3t";
-  lib.publishDue.mockResolvedValue(3);
+  lib.publishDue.mockResolvedValue({ ids: ["e1", "e2", "e3"], remaining: 7 });
 });
 
 afterEach(() => {
@@ -32,12 +32,33 @@ afterEach(() => {
 });
 
 describe("POST /api/cron/publish-due: успешный запуск", () => {
-  it("верный секрет публикует просроченные и отдаёт счётчик", async () => {
+  it("верный секрет публикует пачку и отдаёт счётчики", async () => {
     const res = await POST(req());
 
     expect(res.status).toBe(200);
-    await expect(res.json()).resolves.toEqual({ ok: true, published: 3 });
+    // Мокаж живой типы: publishDue возвращает { ids, remaining }, а не число.
+    // Пока мок врал, тест «зелёнел» на контракте, которого в коде нет.
+    await expect(res.json()).resolves.toEqual({
+      ok: true,
+      published: 3,
+      remaining: 7,
+      ids: ["e1", "e2", "e3"],
+    });
     expect(lib.publishDue).toHaveBeenCalledWith(lib.prisma, expect.any(Date));
+  });
+
+  it("пустой тик отличается от «бэклога нет» только числами", async () => {
+    lib.publishDue.mockResolvedValue({ ids: [], remaining: 0 });
+    const res = await POST(req());
+    expect(res.status).toBe(200);
+    await expect(res.json()).resolves.toEqual({ ok: true, published: 0, remaining: 0, ids: [] });
+  });
+
+  it("очередь после тика видна мониторящему", async () => {
+    lib.publishDue.mockResolvedValue({ ids: ["e1"], remaining: 40 });
+    const body = await (await POST(req())).json();
+    expect(body.published).toBe(1);
+    expect(body.remaining, "следующий тик продолжит разбор очереди").toBe(40);
   });
 
   it("publishDue получает реальное текущее время", async () => {

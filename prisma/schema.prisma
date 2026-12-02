@@ -291,3 +291,38 @@ model WebhookDelivery {
   @@index([status, nextAttemptAt])
   @@index([endpointId, createdAt])
 }
+
+// ─── FORMS INTAKE ────────────────────────────────────────────────────────────
+// Публичный сбор заявок. Схема полей формы лежит в том же формате, что и
+// `Collection.schemaJson` (`src/lib/collection-schema.ts`), поэтому валидация
+// общая: новых правил типы/обязательность не получают.
+model Form {
+  id            String       @id @default(cuid())
+  // `slug` — читаемый адрес для встраивания; `id` остаётся легальным
+  // идентификатором публичного маршрута (см. AUDIT.md, D10).
+  slug          String       @unique
+  name          String
+  // JSON-массив описаний полей (CollectionField[]); "[]" — форма принимает только honeypot.
+  fieldsJson    String       @default("[]")
+  // Имя скрытого поля-ловушки: непустое значение = бот, заявка не сохраняется.
+  honeypotField String       @default("website")
+  isActive      Boolean      @default(true)
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  submissions   Submission[]
+
+  @@index([isActive])
+}
+
+model Submission {
+  id          String   @id @default(cuid())
+  formId      String
+  form        Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+  // Значения строго по ключам схемы формы: неизвестные ключи отсекаются до записи.
+  dataJson    String
+  submitterIp String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([formId, createdAt])
+}

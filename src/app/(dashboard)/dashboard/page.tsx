@@ -41,6 +41,18 @@ export default function DashboardPage() {
   }, [allEntries]);
 
   const published = allEntries.filter((e) => e.status === "PUBLISHED").length;
+  // workflow.stages отдаёт на колонку не больше BOARD_ENTRY_LIMIT карточек
+  // (src/server/routers/content.ts). Числа ниже считаются по факту ответа, а
+  // не по константе из сервера: если потолок изменится, сноска не соврёт.
+  const sample = useMemo(() => {
+    const cut = (stages ?? []).filter((s) => s.truncated);
+    if (!cut.length) return null;
+    return {
+      size: cut[0].entries.length,
+      hidden: cut.reduce((sum, s) => sum + (s.total - s.entries.length), 0),
+    };
+  }, [stages]);
+
   const todayStr = new Date().toDateString();
   const todayTasks = (tasks ?? []).filter((t) =>
     t.dueDate ? new Date(t.dueDate).toDateString() === todayStr : false,
@@ -116,6 +128,13 @@ export default function DashboardPage() {
           ))}
         </dl>
       )}
+
+      {sample ? (
+        <p className="-mt-4 text-xs text-stone-600 dark:text-stone-400">
+          Сводка и графики считают только последние {sample.size} записей этапа: ещё {sample.hidden}{" "}
+          в них не попали.
+        </p>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <section className="rounded-sm border border-ink-950/10 bg-paper-raised/60 p-5 dark:border-white/10 dark:bg-white/[0.03]">

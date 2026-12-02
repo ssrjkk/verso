@@ -36,3 +36,21 @@ export function dateTimeLocalToIso(value: string): string | null {
   }
   return date.toISOString();
 }
+
+/**
+ * Date-only значение поля схемы (`YYYY-MM-DD`) → человекочитаемая дата.
+ *
+ * Строка якорится на UTC-полночь, поэтому `timeZone: "UTC"` в форматтере
+ * обязателен: без него `Intl` берёт пояс процесса, и на сервере западнее UTC
+ * «2026-06-01» печаталось как «31 мая 2026 г.». Один помощник на оба рендера
+ * (публичная страница и таблица коллекций) держит их в согласии.
+ * `null` — значение не разбирается; вызывающий показывает исходную строку.
+ */
+export function formatDateOnly(
+  value: string,
+  dateStyle: "short" | "medium" | "long" = "medium",
+): string | null {
+  const date = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("ru-RU", { dateStyle, timeZone: "UTC" }).format(date);
+}

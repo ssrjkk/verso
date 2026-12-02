@@ -388,7 +388,7 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
           </div>
         </div>
         <h3>ревизии</h3>
-        <p class="teaser">Каждое сохранение оставляет снапшот; откат к любой версии — в один клик.</p>
+        <p class="teaser">Каждое сохранение оставляет снапшот; откат к любой версии — через подтверждение, чтобы не потерять несохранённые правки.</p>
       </article>
 
       <article class="story">
@@ -649,8 +649,16 @@ render(false);
 })();
 </script>
 
-<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"></script>
+<!-- SRI: чужой origin в <script> без integrity — это готовый путь к подмене
+     содержимого страницы, если CDN скомпрометирован. Хэсы посчитаны по байтам
+     gsap@3.13.0 (sha384, сошлись python hashlib и openssl); версия пиннута,
+     поэтому подмена ломает скрипт, а не молча попадает в DOM. -->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"
+        integrity="sha384-HOvlOYPIs/zjoIkWUGXkVmXsjr8GuZLV+Q+rcPwmJOVZVpvTSXQChiN4t9Euv9Vc"
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"
+        integrity="sha384-P8VzCVnT9NBUkMrpcIZrJbA7EBjJvh/fJS6PmP+4nLIM284DtsImIv8D0fFjIkeh"
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 /* Моушен-слой витрин: вход хиро каскадом (текст + мокап), scroll-ревилы секций. GSAP по CDN. */
 (function () {

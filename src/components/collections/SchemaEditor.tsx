@@ -9,6 +9,8 @@ import {
   type CollectionFieldType,
 } from "@/lib/collection-schema";
 import { COLLECTION_TEMPLATES } from "@/lib/collection-templates";
+import { ConfirmDialog } from "@/components/modal";
+import { pluralRu } from "@/lib/text";
 import { slugify } from "@/lib/slug";
 
 const inputCls =
@@ -78,6 +80,11 @@ export function SchemaEditor({
   disabled?: boolean;
 }) {
   const [templateId, setTemplateId] = useState("");
+  const [pendingTemplate, setPendingTemplate] = useState<{
+    id: string;
+    name: string;
+    count: number;
+  } | null>(null);
   const check = checkCollectionSchema(JSON.stringify(value));
 
   const update = (index: number, patch: Partial<CollectionField>) => {
@@ -103,19 +110,24 @@ export function SchemaEditor({
     onChange(next);
   };
 
+  // Замена схемы на шаблон выбрасывает уже настроенные поля, а вместе с ними
+  // и значения в записях — подтверждение обязано быть таким же, как у удаления.
   const applyTemplate = () => {
     const template = COLLECTION_TEMPLATES.find((item) => item.id === templateId);
     if (!template) return;
-    if (
-      value.length > 0 &&
-      !window.confirm(
-        `Заменить текущие поля (${value.length}) полями шаблона «${template.name}»?`,
-      )
-    ) {
+    if (value.length > 0) {
+      setPendingTemplate({ id: template.id, name: template.name, count: value.length });
       return;
     }
+    commitTemplate(template.id);
+  };
+
+  const commitTemplate = (id: string) => {
+    const template = COLLECTION_TEMPLATES.find((item) => item.id === id);
+    if (!template) return;
     onChange(template.fields.map((field) => ({ ...field })));
     setTemplateId("");
+    setPendingTemplate(null);
   };
 
   return (
@@ -340,7 +352,7 @@ export function SchemaEditor({
           + Добавить поле
         </button>
         <span className="text-xs opacity-60" aria-live="polite">
-          {value.length} {value.length === 1 ? "поле" : value.length >= 2 && value.length <= 4 ? "поля" : "полей"}
+          {value.length} {pluralRu(value.length, "поле", "поля", "полей")}
         </span>
       </div>
 
@@ -349,6 +361,24 @@ export function SchemaEditor({
           {check.message}
         </p>
       )}
+
+      {pendingTemplate ? (
+        <ConfirmDialog
+          title="Заменить поля шаблоном?"
+          destructive
+          confirmLabel="Заменить поля"
+          body={
+            <p>
+              {pluralRu(pendingTemplate.count, "поле", "поля", "полей")} текущей схемы
+              ({pendingTemplate.count}) будут заменены шаблоном «{pendingTemplate.name}».
+              Значения этих полей в записях останутся, но перестанут отображаться в
+              форме.
+            </p>
+          }
+          onConfirm={() => commitTemplate(pendingTemplate.id)}
+          onClose={() => setPendingTemplate(null)}
+        />
+      ) : null}
     </div>
   );
 }

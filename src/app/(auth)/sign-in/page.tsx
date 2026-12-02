@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -49,7 +50,7 @@ export default function SignInPage() {
           try {
             const res = await signIn.email({ email, password });
             if (res.error) {
-              setErr(res.error.message ?? "Ошибка входа");
+              setErr(errorReason(res.error, "Ошибка входа"));
             } else {
               // proxy кладёт исходный путь в ?next=; открытый редирект отсекаем.
               router.push(nextTarget());

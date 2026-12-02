@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useMemo, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   DndContext,
   closestCenter,
@@ -21,8 +21,10 @@ import { CSS } from "@dnd-kit/utilities";
 import { trpc } from "@/trpc/client";
 import BlockRender from "@/components/blocks/BlockRender";
 import BlockEditor from "@/components/blocks/BlockEditor";
+import { ConfirmDialog } from "@/components/modal";
 import OgPreview from "@/components/seo/OgPreview";
 import { isValidSlug } from "@/lib/slug";
+import { errorReason } from "@/lib/trpc-error";
 import { dateTimeLocalToIso, toDateTimeLocalValue } from "@/lib/datetime";
 import {
   BLOCK_TYPES,
@@ -52,6 +54,19 @@ function nextCid(): string {
 
 function safeObject(propsJson: string, type: BlockType): Record<string, unknown> {
   return parseProps<Record<string, unknown>>(propsJson, { ...(DEFAULT_BLOCKS[type] as object) } as Record<string, unknown>);
+}
+
+/**
+ * Подпись состояния блоков для ответа на вопрос «было ли сохранено то, что
+ * на экране». `cid` — ключ локального списка (у нового блока его нет вовсе),
+ * в сравнение он не входит: иначе флаг «несохранено» горел бы всегда.
+ */
+function blockSignature(
+  rows: Array<{ type?: string; order?: number; isVisible?: boolean; propsJson?: string }>,
+): string {
+  return rows
+    .map((b) => [b.type ?? "", b.order ?? 0, b.isVisible ? 1 : 0, b.propsJson ?? ""].join("\u0000"))
+    .join("\u0001");
 }
 
 function EyeIcon({ off = false }: { off?: boolean }) {
@@ -229,7 +244,16 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
   const [hydrated, setHydrated] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [saveNote, setSaveNote] = useState("");
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<
+    { text: string; tone: "ok" | "error" } | null
+  >(null);
+  // Откат к ревизии перезаписывает живую запись и все её блоки: действие
+  // подтверждается в диалоге, а не по первому клику.
+  const [pendingRestore, setPendingRestore] = useState<{
+    revisionId: string;
+    version: number;
+    note: string;
+  } | null>(null);
 
   // SEO-форма
   const [title, setTitle] = useState("");
@@ -308,39 +332,75 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
   }
 
   const saveBlocks = trpc.block.upsertMany.useMutation({
-    onSuccess: async () => {
-      setFeedback("Блоки сохранены");
+    onSuccess: async (saved) => {
+      setFeedback({ tone: "ok", text: "Блоки сохранены" });
+      // Сервер пересоздаёт все блоки (content.ts:80-86) и отдаёт новые id в
+      // том же порядке, что прилетел в payload. Без сверки локальный блок
+      // навсегда остался бы «без серверного id» и флаг несохранённого не
+      // гас. Правки, сделанные во время запроса, не затираются: берём только
+      // id, позиции сопоставлены по индексу.
+      setBlocks((prev) => prev.map((b, i) => ({ ...b, id: saved[i]?.id ?? b.id })));
       await utils.block.list.invalidate({ entryId: id });
       await utils.entry.get.invalidate({ id });
     },
-    onError: (err) => setFeedback(`Ошибка сохранения: ${err.message}`),
+    onError: (err) => setFeedback({ tone: "error", text: `Ошибка сохранения: ${errorReason(err)}` }),
   });
   const updateEntry = trpc.entry.update.useMutation({
     onSuccess: async () => {
-      setFeedback("Запись обновлена");
+      setFeedback({ tone: "ok", text: "Запись обновлена" });
       await utils.entry.get.invalidate({ id });
     },
-    onError: (err) => setFeedback(`Ошибка обновления: ${err.message}`),
+    onError: (err) => setFeedback({ tone: "error", text: `Ошибка обновления: ${errorReason(err)}` }),
   });
   const publishEntry = trpc.entry.publish.useMutation({
     onSuccess: async () => {
-      setFeedback("Запись опубликована");
+      setFeedback({ tone: "ok", text: "Запись опубликована" });
       await utils.entry.get.invalidate({ id });
     },
-    onError: (err) => setFeedback(`Ошибка публикации: ${err.message}`),
+    onError: (err) => setFeedback({ tone: "error", text: `Ошибка публикации: ${errorReason(err)}` }),
   });
   const restoreRevision = trpc.entry.restoreRevision.useMutation({
     onSuccess: async () => {
-      setFeedback("Откат выполнен");
+      setFeedback({ tone: "ok", text: "Откат выполнен" });
+      setPendingRestore(null);
       setHydrated(false);
       setSeoHydrated(false);
       await utils.entry.get.invalidate({ id });
       await utils.block.list.invalidate({ entryId: id });
     },
-    onError: (err) => setFeedback(`Ошибка отката: ${err.message}`),
+    onError: (err) => setFeedback({ tone: "error", text: `Ошибка отката: ${errorReason(err)}` }),
   });
 
   const sortableIds = useMemo(() => blocks.map((b) => b.cid), [blocks]);
+
+  /**
+   * Правки блока живут только в локальном state до «Сохранить блоки», а
+   * перетаскивание, скрытие и правка props видны в превью сразу. Пока список
+   * не совпадает с тем, что отдал сервер, это несохранённая работа: её надо и
+   * показать, и не дать потерять молча при закрытии вкладки.
+   */
+  const dirty = useMemo(() => {
+    if (!hydrated || blocksQuery.data === undefined) return false;
+    const server = blocksQuery.data;
+    if (server.length !== blocks.length) return true;
+    for (const b of server) {
+      const local = blocks.find((x) => x.id === b.id);
+      // Новый блок не имеет серверного id — он и есть несохранённое изменение.
+      if (!local) return true;
+    }
+    return blockSignature(server) !== blockSignature(blocks);
+  }, [hydrated, blocksQuery.data, blocks]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      // Переходы по внутренним ссылкам Next.js здесь не ловятся: это щит
+      // именно от закрытия вкладки и перезагрузки.
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event;
@@ -404,10 +464,18 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     return <div className="p-6 text-sm opacity-70">Загрузка конструктора…</div>;
   }
   if (entryQuery.isError) {
-    return <div className="p-6 text-sm text-red-700 dark:text-red-400">Не удалось загрузить запись: {entryQuery.error.message}</div>;
+    return (
+      <div role="alert" className="p-6 text-sm text-red-700 dark:text-red-400">
+        Не удалось загрузить запись: {errorReason(entryQuery.error)}
+      </div>
+    );
   }
   if (blocksQuery.isError) {
-    return <div className="p-6 text-sm text-red-700 dark:text-red-400">Не удалось загрузить блоки: {blocksQuery.error.message}</div>;
+    return (
+      <div role="alert" className="p-6 text-sm text-red-700 dark:text-red-400">
+        Не удалось загрузить блоки: {errorReason(blocksQuery.error)}
+      </div>
+    );
   }
   const entry = entryQuery.data;
   if (!entry) return <div className="p-6 text-sm opacity-70">Запись не найдена</div>;
@@ -421,6 +489,14 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
         <span className="rounded-full bg-accent/12 px-3 py-1 text-xs font-bold text-accent-ink dark:text-accent-soft">
           {STATUS_LABELS[entry.status] ?? entry.status}
         </span>
+        {dirty ? (
+          <span
+            role="status"
+            className="rounded-full border border-ochre/45 px-3 py-1 text-xs font-bold text-ochre dark:border-frame-yellow/45 dark:text-frame-yellow"
+          >
+            Есть несохранённые правки блоков
+          </span>
+        ) : null}
         <div className="ml-auto flex gap-2">
           <button
             type="button"
@@ -442,7 +518,19 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
       </div>
 
       {feedback ? (
-        <div className="no-print rounded-sm border border-accent/40 bg-accent/8 px-4 py-2 text-sm">{feedback}</div>
+        <div
+          // Отказ — live-region с прерыванием чтения, успех — вежливый статус.
+          // Без роли правщик со скринридером слышит только молчание: панель
+          // меняет текст, а регион объявления на странице отсутствует (V20).
+          role={feedback.tone === "error" ? "alert" : "status"}
+          className={
+            feedback.tone === "error"
+              ? "no-print rounded-sm border border-red-300 bg-red-500/5 px-4 py-2 text-sm text-red-700 dark:text-red-400"
+              : "no-print rounded-sm border border-accent/40 bg-accent/8 px-4 py-2 text-sm"
+          }
+        >
+          {feedback.text}
+        </div>
       ) : null}
 
       {/* Добавить блоки */}
@@ -639,7 +727,13 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
                 </span>
                 <button
                   type="button"
-                  onClick={() => restoreRevision.mutate({ entryId: id, revisionId: r.id })}
+                  onClick={() =>
+                    setPendingRestore({
+                      revisionId: r.id,
+                      version: r.version,
+                      note: r.changeNote ?? "без комментария",
+                    })
+                  }
                   disabled={restoreRevision.isPending || idx === 0}
                   title={idx === 0 ? "Текущая версия" : `Откатить к v${r.version}`}
                   aria-label={idx === 0 ? `Текущая версия v${r.version}` : `Откатить к версии ${r.version}`}
@@ -652,6 +746,36 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           </div>
         )}
       </section>
+
+      {pendingRestore ? (
+        <ConfirmDialog
+          title={`Откатить к версии v${pendingRestore.version}`}
+          body={
+            <>
+              <p>
+                Запись и все её блоки перезапишутся состоянием ревизии{" "}
+                <span className="font-semibold">v{pendingRestore.version}</span> (
+                {pendingRestore.note}). Данные текущего состояния не удаляются: последняя
+                ревизия остаётся в истории, и к ней можно вернуться так же через
+                подтверждение.
+              </p>
+              {dirty ? (
+                <p className="mt-2 font-semibold text-ochre dark:text-frame-yellow">
+                  Несохранённые правки блоков будут потеряны. Сначала сохраните блоки или
+                  отмените откат.
+                </p>
+              ) : null}
+            </>
+          }
+          confirmLabel="Откатить"
+          destructive
+          pending={restoreRevision.isPending}
+          onConfirm={() =>
+            restoreRevision.mutate({ entryId: id, revisionId: pendingRestore.revisionId })
+          }
+          onClose={() => setPendingRestore(null)}
+        />
+      ) : null}
     </div>
   );
 }

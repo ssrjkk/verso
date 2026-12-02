@@ -1,8 +1,8 @@
 "use client";
 
-import { parseProps, DEFAULT_BLOCKS, type BlockType } from "./block-defaults";
-
-const BLOCK_TYPES = ["HERO", "FEATURES", "PRICING", "FAQ", "RICH_TEXT", "GALLERY", "CODE", "CTA"] as const;
+import { BLOCK_TYPES, parseProps, DEFAULT_BLOCKS, type BlockType } from "./block-defaults";
+import { asSafeHref } from "@/lib/safe-link";
+import { galleryImages } from "@/lib/og-image";
 
 type AnyRecord = Record<string, unknown>;
 
@@ -10,16 +10,9 @@ function asString(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : fallback;
 }
 
-// Безопасный href: режем javascript:/data:/vbscript: (stored XSS через CTA-ссылки).
-// Разрешены http(s), mailto, tel, относительные пути, якоря.
-export function asSafeHref(v: unknown, fallback = "#"): string {
-  const s = asString(v, "");
-  if (!s) return fallback;
-  const t = s.trim();
-  if (/^(https?:\/\/|\/|#)/i.test(t)) return t;
-  if (/^(mailto|tel):/i.test(t)) return t;
-  return fallback;
-}
+// `asSafeHref` и барьер `src` живут в `src/lib` (V18, §29): рендер и редактор
+// блока отвечают на одно и то же значение одинаково, иначе редактор обещает
+// ссылку или плитку, которые страница соберёт в «#» либо потеряет.
 
 function asArray(v: unknown): AnyRecord[] {
   if (!Array.isArray(v)) return [];
@@ -29,19 +22,6 @@ function asArray(v: unknown): AnyRecord[] {
 function asStringArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.filter((x): x is string => typeof x === "string");
-}
-
-type GalleryImage = { src: string; alt: string };
-function asGalleryImages(v: unknown): GalleryImage[] {
-  if (!Array.isArray(v)) return [];
-  return v.flatMap((x): GalleryImage[] => {
-    if (typeof x === "string") return [{ src: x, alt: "" }];
-    if (x && typeof x === "object") {
-      const o = x as AnyRecord;
-      return typeof o.src === "string" ? [{ src: o.src, alt: asString(o.alt) }] : [];
-    }
-    return [];
-  });
 }
 
 function Hero(p: AnyRecord) {
@@ -151,7 +131,7 @@ function RichText(p: AnyRecord) {
 }
 
 function Gallery(p: AnyRecord) {
-  const images = asGalleryImages(p.images);
+  const images = galleryImages(p.images);
   return (
     <section className="rounded-sm border border-ink-950/15 p-6 dark:border-white/15">
       {asString(p.title) ? <h3 className="font-display mb-4 text-xl font-bold">{asString(p.title)}</h3> : null}
@@ -184,7 +164,7 @@ function Code(p: AnyRecord) {
 
 function Cta(p: AnyRecord) {
   return (
-    <section className="rounded-sm border-t-4 border-accent bg-ink-950 p-8 text-center text-[#f2ede2]">
+    <section className="rounded-sm border-t-4 border-accent bg-ink-950 p-8 text-center text-on-ink">
       <h3 className="font-display text-2xl font-extrabold">{asString(p.title, "Призыв к действию")}</h3>
       {asString(p.text) ? <p className="mx-auto mt-2 max-w-lg text-sm text-white">{asString(p.text)}</p> : null}
       {asString(p.buttonLabel) ? (
@@ -204,15 +184,10 @@ export default function BlockRender({ type, propsJson }: { type: string; propsJs
     (BLOCK_TYPES as readonly string[]).includes(type)
       ? (DEFAULT_BLOCKS[type as BlockType] as unknown as AnyRecord)
       : {};
-  let parsed: AnyRecord;
-  try {
-    const raw = JSON.parse(propsJson) as unknown;
-    parsed = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as AnyRecord) : fallback;
-  } catch {
-    parsed = fallback;
-  }
-  // parseProps держит контракт безопасного парсинга для переиспользования
-  parsed = { ...parseProps(JSON.stringify(parsed), fallback as object) } as AnyRecord;
+  // Один проход парсинга: `parseProps` делает ровно то, что делал ручной
+  // try/catch (объект — принимаем, массив, скаляр и битый JSON — фолбэк), и
+  // держает этот контракт в одном месте для всех, кто его вызывает.
+  const parsed: AnyRecord = { ...parseProps(propsJson, fallback) };
 
   switch (type) {
     case "HERO":

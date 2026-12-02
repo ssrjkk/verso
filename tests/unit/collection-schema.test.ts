@@ -180,6 +180,26 @@ describe("entry field values", () => {
     expect(feb31.ok).toBe(false);
   });
 
+  // Введённое значение поля `url` живёт в записи как написано, а ссылкой становится
+  // только на выводе. Вход обязан отвечать барьеру вывода (`safeExternalHref`):
+  // адрес, который барьер отбрасывает, автор сохранил бы как «ссылку», и на
+  // странице он печатался бы текстом без всякого предупреждения.
+  it("поле url принимает только адрес, доживающий до ссылки", () => {
+    const fields: CollectionField[] = [
+      { key: "link", label: "Ссылка", type: "url", required: false },
+    ];
+    for (const raw of ["https://example.com/a b", "https://example.com/a\\b"]) {
+      const result = validateEntryFieldValues(fields, JSON.stringify({ link: raw }));
+      expect(result.ok, raw).toBe(false);
+    }
+    // Обещание схемы — «только http(s)-ссылки»: свой путь остаётся отклонённым,
+    // хотя барьер вывода такой адрес пропускает.
+    expect(validateEntryFieldValues(fields, JSON.stringify({ link: "/docs" })).ok).toBe(false);
+    expect(
+      validateEntryFieldValues(fields, JSON.stringify({ link: "https://example.com/a?v=1#b" })).ok,
+    ).toBe(true);
+  });
+
   it("отклоняет длинный email без запуска дорогого regex", () => {
     const result = validateEntryFieldValues(
       [{ key: "mail", label: "Почта", type: "email", required: false }],

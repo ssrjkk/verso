@@ -220,12 +220,53 @@ describe("block router", () => {
 });
 
 describe("workflow router", () => {
-  it("stages: order asc с записями и коллекцией", async () => {
+  it("stages: проекция карточки доски, без fieldsJson и schemaJson", async () => {
     await caller("VIEWER", db).workflow.stages();
     expect(db.workflowStage.findMany).toHaveBeenCalledWith({
       orderBy: { order: "asc" },
-      include: { entries: { include: { collection: true } } },
+      include: {
+        entries: {
+          orderBy: { updatedAt: "desc" },
+          take: 501,
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            updatedAt: true,
+            publishedAt: true,
+            collection: { select: { name: true } },
+          },
+        },
+        _count: { select: { entries: true } },
+      },
     });
+  });
+
+  // total — честное число записей этапа, а entries — только то, что рисуется.
+  it("stages: срез 500 карточек, total и truncated по _count", async () => {
+    const card = (i: number) => ({
+      id: `e${i}`, title: `T${i}`, status: "DRAFT",
+      updatedAt: new Date("2026-01-01T00:00:00.000Z"), publishedAt: null,
+      collection: { name: "Posts" },
+    });
+    (db.workflowStage.findMany as MockFn).mockResolvedValueOnce([
+      { id: "s1", name: "Черновик", color: "#f97316", order: 0, targetState: "DRAFT",
+        entries: Array.from({ length: 501 }, (_, i) => card(i)), _count: { entries: 1234 } },
+      { id: "s2", name: "Готово", color: "#f97316", order: 1, targetState: "PUBLISHED",
+        entries: [card(0)], _count: { entries: 1 } },
+    ]);
+    const out = (await caller("VIEWER", db).workflow.stages()) as Array<
+      Record<string, unknown> & { entries: unknown[]; total: number; truncated: boolean }
+    >;
+    expect(out[0].entries).toHaveLength(500);
+    expect(out[0].total).toBe(1234);
+    expect(out[0].truncated).toBe(true);
+    expect(out[1].entries).toHaveLength(1);
+    expect(out[1].total).toBe(1);
+    expect(out[1].truncated).toBe(false);
+    // Лишняя 501-я карточка (маркер «есть ещё») клиенту не отдаётся.
+    expect(JSON.stringify(out)).not.toContain("e500");
+    expect(out[0]).not.toHaveProperty("_count");
   });
 
   it("createStage: order = count, дефолтный цвет и targetState", async () => {

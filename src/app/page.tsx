@@ -11,7 +11,7 @@ import { COLLECTION_TEMPLATES, getCollectionTemplate } from "@/lib/collection-te
 export const metadata: Metadata = {
   title: "Редакционная Headless CMS для любого контента",
   description:
-    "Self-hosted CMS: коллекции с настраиваемыми полями, 8 отраслевых шаблонов, блочный конструктор, редполитика, медиатека, SEO и Headless API. Next.js 16, tRPC, Prisma и SQLite.",
+    `Self-hosted CMS: коллекции с настраиваемыми полями, ${COLLECTION_TEMPLATES.length} отраслевых шаблонов, блочный конструктор, редполитика, медиатека, SEO и Headless API. Next.js 16, tRPC, Prisma и SQLite.`,
   openGraph: {
     type: "website",
     locale: "ru_RU",
@@ -38,8 +38,8 @@ const NAV_LINKS = [
 ];
 
 const FACTS = [
-  { value: "8", label: "отраслевых шаблонов" },
-  { value: "8", label: "типов полей" },
+  { value: String(COLLECTION_TEMPLATES.length), label: "отраслевых шаблонов" },
+  { value: String(COLLECTION_FIELD_TYPES.length), label: "типов полей" },
   { value: "0", label: "внешних очередей" },
   { value: "MIT", label: "self-hosted, без вендор-лока" },
 ];
@@ -49,8 +49,8 @@ const MODULES = [
     index: "01",
     title: "Коллекции и поля",
     frame: "border-frame-yellow",
-    meta: "8 типов полей · 8 шаблонов",
-    text: "У каждого типа контента своя схема: текст, числа, даты, списки, флажки, ссылки и email. Поля проверяются на сервере, а не только в форме.",
+    meta: `${COLLECTION_FIELD_TYPES.length} типов полей · ${COLLECTION_TEMPLATES.length} шаблонов`,
+    text: "У каждого типа контента своя схема: текст, многострочный текст, числа, даты, списки, флажки, ссылки и email. Поля проверяются на сервере, а не только в форме.",
     points: ["без миграций под новую отрасль", "CSV-импорт и экспорт", "Headless-валидация"],
   },
   {
@@ -188,6 +188,10 @@ function Eyebrow({ index, children }: { index: string; children: ReactNode }) {
 
 function SchemaSheet() {
   const template = getCollectionTemplate("real_estate") ?? COLLECTION_TEMPLATES[0];
+  // Дробь обязана описывать то, что нарисовано ниже: «01 / 08» стояла над
+  // четвёртым по счёту шаблоном, то есть называла не тот номер, который
+  // действительно занимает недвижимость в перечне рядом.
+  const templateIndex = COLLECTION_TEMPLATES.findIndex((t) => t.id === template.id) + 1;
   return (
     <figure className="relative mx-auto w-full max-w-xl lg:max-w-none">
       <div className="relative border-[14px] border-frame-teal bg-paper-raised dark:bg-ink-900">
@@ -196,7 +200,8 @@ function SchemaSheet() {
             Схема коллекции
           </span>
           <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-accent-ink dark:text-accent-soft">
-            01 / 08
+            {String(templateIndex).padStart(2, "0")} /{" "}
+            {String(COLLECTION_TEMPLATES.length).padStart(2, "0")}
           </span>
         </div>
         <div className="p-5 sm:p-6">
@@ -422,7 +427,7 @@ export default function Home() {
                     Шаблоны коллекций
                   </p>
                   <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-accent-ink dark:text-accent-soft">
-                    08
+                    {String(COLLECTION_TEMPLATES.length).padStart(2, "0")}
                   </span>
                 </div>
                 <ol>

@@ -1,6 +1,10 @@
 "use client";
+import { errorReason } from "@/lib/trpc-error";
 import { trpc } from "@/trpc/client";
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { useSession } from "@/lib/auth-client";
+import { ConfirmDialog } from "@/components/modal";
+import { can, roleOf } from "@/lib/client-roles";
 
 const FOLDERS = ["all", "root", "blog", "products", "og"];
 const TYPES = ["all", "image", "pdf", "video"] as const;
@@ -20,25 +24,43 @@ function fmtBytes(b: number): string {
 
 export default function MediaPage() {
   const utils = trpc.useUtils();
+  const { data: session } = useSession();
+  // /api/upload отбивает VIEWER (src/app/api/upload/route.ts:32-35),
+  // media.updateAlt — editorProcedure, media.remove — adminProcedure
+  // (src/server/routers/content.ts:189-224).
+  const role = roleOf(session?.user as { role?: string } | undefined);
+  const isEditor = can.edit(role);
+  const isAdmin = can.admin(role);
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [folder, setFolder] = useState("all");
   const [type, setType] = useState<(typeof TYPES)[number]>("all");
   const [uploadFolder, setUploadFolder] = useState("root");
   const [altText, setAltText] = useState("");
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; filename: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const { data, isPending } = trpc.media.list.useQuery({ folder: folder === "all" ? undefined : folder, search: q || undefined });
+  const listQuery = trpc.media.list.useQuery({
+    folder: folder === "all" ? undefined : folder,
+    search: deferredQ || undefined,
+  });
   const { data: stats } = trpc.media.stats.useQuery();
+  const items = useMemo(() => listQuery.data ?? [], [listQuery.data]);
   const updateAlt = trpc.media.updateAlt.useMutation({ onSuccess: () => utils.media.list.invalidate() });
-  const remove = trpc.media.remove.useMutation({ onSuccess: () => { utils.media.list.invalidate(); utils.media.stats.invalidate(); } });
+  const remove = trpc.media.remove.useMutation({
+    onSuccess: () => {
+      setPendingDelete(null);
+      utils.media.list.invalidate();
+      utils.media.stats.invalidate();
+    },
+  });
 
-  const items = useMemo(() => {
-    const all = data ?? [];
-    if (type === "all") return all;
-    return all.filter((m) => kindOf(m.mimeType) === type);
-  }, [data, type]);
+  const filtered = useMemo(() => {
+    if (type === "all") return items;
+    return items.filter((m) => kindOf(m.mimeType) === type);
+  }, [items, type]);
 
   async function handleFiles(files: FileList | null) {
     if (!files?.length) return;
@@ -57,7 +79,7 @@ export default function MediaPage() {
       await Promise.all([utils.media.list.invalidate(), utils.media.stats.invalidate()]);
       if (fileRef.current) fileRef.current.value = "";
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка загрузки");
+      setError(errorReason(e, "Ошибка загрузки"));
     } finally {
       setUploading(false);
     }
@@ -67,27 +89,117 @@ export default function MediaPage() {
     <div className="flex flex-col gap-4">
       <h1 className="font-display text-2xl font-extrabold">Медиатека</h1>
 
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <input ref={fileRef} type="file" multiple accept="image/*,application/pdf,video/*" onChange={(e) => handleFiles(e.target.files)} className="text-sm" aria-label="Загрузить файлы в медиатеку" />
-        <select value={uploadFolder} onChange={(e) => setUploadFolder(e.target.value)} className="rounded-sm border bg-transparent px-2 py-1 text-sm" aria-label="Папка загрузки">
-          {FOLDERS.filter((f) => f !== "all").map((f) => <option key={f} value={f}>{f}</option>)}
-        </select>
-        <label className="flex items-center gap-2 text-sm">
-          <span className="sr-only">Alt-текст для загрузки</span>
-          <input value={altText} onChange={(e) => setAltText(e.target.value)} placeholder="alt-текст…" aria-label="Alt-текст для загрузки" className="rounded-sm border bg-transparent px-3 py-1 text-sm" />
-        </label>
-        <span className="opacity-60">{uploading ? "Загрузка…" : "max 10MB · image/pdf/video"}</span>
-      </div>
-      {error && <div className="rounded-sm border border-red-500 p-2 text-sm text-red-700 dark:text-red-400">{error}</div>}
+      {isEditor ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="media-upload" className="text-xs font-semibold uppercase opacity-60">
+              Загрузить файлы
+            </label>
+            <input
+              ref={fileRef}
+              id="media-upload"
+              type="file"
+              multiple
+              accept="image/*,application/pdf,video/*"
+              onChange={(e) => handleFiles(e.target.files)}
+              className="text-sm"
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="media-upload-folder" className="text-xs font-semibold uppercase opacity-60">
+              Папка загрузки
+            </label>
+            <select
+              id="media-upload-folder"
+              value={uploadFolder}
+              onChange={(e) => setUploadFolder(e.target.value)}
+              className="rounded-sm border bg-transparent px-2 py-1 text-sm"
+            >
+              {FOLDERS.filter((f) => f !== "all").map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="media-upload-alt" className="text-xs font-semibold uppercase opacity-60">
+              Alt-текст для загрузки
+            </label>
+            <input
+              id="media-upload-alt"
+              value={altText}
+              onChange={(e) => setAltText(e.target.value)}
+              placeholder="alt-текст…"
+              className="rounded-sm border bg-transparent px-3 py-1 text-sm"
+            />
+          </div>
+          <span className="self-end pb-1.5 opacity-60">
+            {uploading ? "Загрузка…" : "max 10MB · image/pdf/video"}
+          </span>
+        </div>
+      ) : (
+        <p className="text-sm opacity-60">
+          Загружать файлы и править alt-текст может редактор — вы видите библиотеку только
+          для чтения.
+        </p>
+      )}
+      {error && (
+        <div
+          role="alert"
+          className="rounded-sm border border-red-500 p-2 text-sm text-red-700 dark:text-red-400"
+        >
+          {error}
+        </div>
+      )}
 
-      <div className="flex flex-wrap gap-2 text-sm">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Поиск…" className="max-w-xs rounded-sm border bg-transparent px-3 py-1 text-sm" />
-        <select value={folder} onChange={(e) => setFolder(e.target.value)} aria-label="Фильтр папки" className="rounded-sm border bg-transparent px-2 py-1">
-          {FOLDERS.map((f) => <option key={f} value={f}>{f === "all" ? "Все папки" : f}</option>)}
-        </select>
-        <select value={type} onChange={(e) => setType(e.target.value as typeof type)} aria-label="Фильтр типа файла" className="rounded-sm border bg-transparent px-2 py-1">
-          {TYPES.map((t) => <option key={t} value={t}>{t === "all" ? "Все типы" : t}</option>)}
-        </select>
+      <div className="flex flex-wrap items-end gap-2 text-sm">
+        <div className="flex flex-col gap-1">
+          <label htmlFor="media-search" className="text-xs font-semibold uppercase opacity-60">
+            Поиск
+          </label>
+          <input
+            id="media-search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Поиск…"
+            className="max-w-xs rounded-sm border bg-transparent px-3 py-1 text-sm"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="media-folder" className="text-xs font-semibold uppercase opacity-60">
+            Папка
+          </label>
+          <select
+            id="media-folder"
+            value={folder}
+            onChange={(e) => setFolder(e.target.value)}
+            className="rounded-sm border bg-transparent px-2 py-1"
+          >
+            {FOLDERS.map((f) => (
+              <option key={f} value={f}>
+                {f === "all" ? "Все папки" : f}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="media-type" className="text-xs font-semibold uppercase opacity-60">
+            Тип файла
+          </label>
+          <select
+            id="media-type"
+            value={type}
+            onChange={(e) => setType(e.target.value as typeof type)}
+            className="rounded-sm border bg-transparent px-2 py-1"
+          >
+            {TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t === "all" ? "Все типы" : t}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {stats && (
@@ -96,8 +208,24 @@ export default function MediaPage() {
         </div>
       )}
 
+      {listQuery.isError && (
+        <div
+          role="alert"
+          className="rounded-sm border border-red-300 p-3 text-sm text-red-700 dark:text-red-400"
+        >
+          Не удалось загрузить медиатеку: {errorReason(listQuery.error)}
+          <button
+            type="button"
+            onClick={() => void listQuery.refetch()}
+            className="ml-3 rounded-sm border px-3 py-1 text-xs font-semibold text-current"
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-3">
-        {isPending
+        {listQuery.isPending
           ? Array.from({ length: 6 }).map((_, i) => (
               <div key={i} className="skeleton animate-pulse rounded-sm border p-3">
                 <div className="mb-2 h-32 w-full rounded-sm bg-ink-950/10 dark:bg-white/10" />
@@ -105,7 +233,7 @@ export default function MediaPage() {
                 <div className="mt-2 h-3 w-1/2 rounded bg-ink-950/10 dark:bg-white/10" />
               </div>
             ))
-          : items.map((m) => (
+          : filtered.map((m) => (
           <div key={m.id} className="rounded-sm border p-3 text-sm">
             {m.mimeType.startsWith("image/") ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -124,20 +252,57 @@ export default function MediaPage() {
                 key={m.id + m.altText}
                 placeholder="alt-текст…"
                 aria-label={`Alt-текст для ${m.filename}`}
+                disabled={!isEditor}
+                title={isEditor ? undefined : "Alt-текст правит редактор"}
                 onBlur={(e) => e.target.value !== m.altText && updateAlt.mutate({ id: m.id, altText: e.target.value })}
-                className="w-full rounded border bg-transparent px-2 py-1 text-xs"
+                className="w-full rounded border bg-transparent px-2 py-1 text-xs disabled:opacity-60"
               />
             </label>
-            <button
-              onClick={() => { if (confirm(`Удалить ${m.filename}?`)) remove.mutate({ id: m.id }); }}
-              className="mt-2 text-xs text-red-700 dark:text-red-400"
-            >
-              Удалить
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setPendingDelete({ id: m.id, filename: m.filename })}
+                disabled={remove.isPending}
+                aria-label={`Удалить ${m.filename}`}
+                className="mt-2 text-xs text-red-700 hover:underline disabled:opacity-50 dark:text-red-400"
+              >
+                Удалить
+              </button>
+            )}
           </div>
         ))}
       </div>
-      {!isPending && !items.length && <p className="text-sm opacity-60">Ничего не найдено</p>}
+      {!listQuery.isPending && !listQuery.isError && !filtered.length && (
+        <p className="text-sm opacity-60">
+          {items.length ? "Нет файлов выбранного типа" : "Ничего не найдено"}
+        </p>
+      )}
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title="Удалить файл?"
+          destructive
+          pending={remove.isPending}
+          confirmLabel="Удалить файл"
+          body={
+            <>
+              <p>
+                Файл «{pendingDelete.filename}» будет удалён с диска и из библиотеки. Записи,
+                которые на него ссылаются, потеряют изображение — восстановить файл нельзя.
+              </p>
+              {remove.isError ? (
+                <p role="alert" className="mt-2 font-semibold text-red-700 dark:text-red-400">
+                  {errorReason(remove.error)}
+                </p>
+              ) : null}
+            </>
+          }
+          onConfirm={() => remove.mutate({ id: pendingDelete.id })}
+          onClose={() => {
+            if (!remove.isPending) setPendingDelete(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

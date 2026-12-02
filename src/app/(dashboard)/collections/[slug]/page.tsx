@@ -1,15 +1,18 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { use, useMemo, useState } from "react";
 import Link from "next/link";
 import { trpc } from "@/trpc/client";
 import { EntryForm, type EntryFormInitial } from "@/components/entries/EntryForm";
 import { ExportButton } from "@/components/collections/CsvButtons";
+import { ConfirmDialog, Modal } from "@/components/modal";
 import {
   parseCollectionSchema,
   parseFieldValues,
   type CollectionField,
 } from "@/lib/collection-schema";
+import { formatDateOnly } from "@/lib/datetime";
 
 const STATUSES = ["ALL", "DRAFT", "IN_REVIEW", "SCHEDULED", "PUBLISHED", "ARCHIVED"] as const;
 type StatusFilter = (typeof STATUSES)[number];
@@ -18,10 +21,7 @@ function formatFieldValue(field: CollectionField, value: unknown): string {
   if (value === undefined || value === null || value === "") return "—";
   if (field.type === "checkbox") return value === true ? "Да" : "Нет";
   if (field.type === "date" && typeof value === "string") {
-    const date = new Date(`${value}T00:00:00Z`);
-    return Number.isNaN(date.getTime())
-      ? value
-      : new Intl.DateTimeFormat("ru-RU", { dateStyle: "medium" }).format(date);
+    return formatDateOnly(value) ?? value;
   }
   if (typeof value === "object") return JSON.stringify(value);
   return String(value);
@@ -30,15 +30,27 @@ function formatFieldValue(field: CollectionField, value: unknown): string {
 export default function CollectionDetail({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = use(params);
   const utils = trpc.useUtils();
-  const { data: collection } = trpc.collection.get.useQuery({ slug });
+  const {
+    data: collection,
+    isError: collectionError,
+    error: collectionErrorInfo,
+    refetch: refetchCollection,
+  } = trpc.collection.get.useQuery({ slug });
 
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<EntryFormInitial | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
 
-  const { data: entries, isLoading } = trpc.entry.list.useQuery(
+  const {
+    data: entries,
+    isLoading,
+    isError: entriesError,
+    error: entriesErrorInfo,
+    refetch: refetchEntries,
+  } = trpc.entry.list.useQuery(
     {
       collectionId: collection?.id ?? "",
       ...(status === "ALL" ? {} : { status }),
@@ -49,7 +61,12 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
 
   const publish = trpc.entry.publish.useMutation({ onSuccess: refresh });
   const update = trpc.entry.update.useMutation({ onSuccess: refresh });
-  const removeEntry = trpc.entry.remove.useMutation({ onSuccess: refresh });
+  const removeEntry = trpc.entry.remove.useMutation({
+    onSuccess: () => {
+      setPendingDelete(null);
+      refresh();
+    },
+  });
 
   function refresh() {
     utils.entry.list.invalidate();
@@ -69,12 +86,30 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
     [collection?.schemaJson],
   );
 
-  const handleDelete = (id: string, title: string) => {
-    if (!window.confirm(`Удалить запись «${title}»?`)) return;
-    removeEntry.mutate({ id });
-  };
+  // Ошибка — это состояние, а не пустой список: без этих веток FORBIDDEN или
+  // упавший сервер выглядели как «коллекции нет» и «Ничего не найдено».
+  if (collectionError) {
+    return (
+      <div className="flex flex-col gap-3">
+        <h1 className="font-display text-2xl font-extrabold">Коллекция</h1>
+        <div
+          role="alert"
+          className="rounded-sm border border-red-300 p-4 text-sm text-red-700 dark:text-red-400"
+        >
+          Не удалось загрузить коллекцию: {errorReason(collectionErrorInfo)}
+          <button
+            type="button"
+            onClick={() => refetchCollection()}
+            className="ml-3 rounded-sm border px-3 py-1 text-xs font-semibold text-current"
+          >
+            Повторить
+          </button>
+        </div>
+      </div>
+    );
+  }
 
-  if (!collection) return <p>Загрузка…</p>;
+  if (!collection) return <p aria-busy="true">Загрузка…</p>;
 
   return (
     <div className="flex flex-col gap-4">
@@ -82,6 +117,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
         <h1 className="font-display text-2xl font-extrabold">{collection.name}</h1>
         <span className="text-xs opacity-60">/{collection.slug}</span>
         <button
+          type="button"
           onClick={() => setShowCreate(true)}
           className="ml-auto rounded-sm bg-accent-strong px-4 py-2 text-sm font-semibold text-white hover:bg-accent-deep"
         >
@@ -145,6 +181,22 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
 
       {isLoading && <p className="text-sm opacity-60">Загрузка записей…</p>}
 
+      {entriesError ? (
+        <div
+          role="alert"
+          className="rounded-sm border border-red-300 p-3 text-sm text-red-700 dark:text-red-400"
+        >
+          Не удалось загрузить записи: {errorReason(entriesErrorInfo)}
+          <button
+            type="button"
+            onClick={() => refetchEntries()}
+            className="ml-3 rounded-sm border px-3 py-1 text-xs font-semibold text-current"
+          >
+            Повторить
+          </button>
+        </div>
+      ) : null}
+
       <div className="min-w-0 overflow-x-auto rounded-sm border">
         <table className="w-full text-sm">
           <thead>
@@ -192,6 +244,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                       Builder
                     </Link>
                     <button
+                      type="button"
                       onClick={() =>
                         setEditing({
                           id: e.id,
@@ -212,6 +265,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                     </button>
                     {e.status !== "PUBLISHED" ? (
                       <button
+                        type="button"
                         onClick={() => publish.mutate({ id: e.id })}
                         aria-label={`Опубликовать ${e.title}`}
                         className="rounded-sm border px-2 py-1 text-xs hover:border-green-500"
@@ -220,6 +274,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                       </button>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => update.mutate({ id: e.id, status: "ARCHIVED" })}
                         aria-label={`Архивировать ${e.title}`}
                         className="rounded-sm border px-2 py-1 text-xs hover:border-yellow-500"
@@ -228,7 +283,9 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                       </button>
                     )}
                     <button
-                      onClick={() => handleDelete(e.id, e.title)}
+                      type="button"
+                      onClick={() => setPendingDelete({ id: e.id, title: e.title })}
+                      aria-label={`Удалить ${e.title}`}
                       className="rounded-sm border border-red-500/50 px-2 py-1 text-xs text-red-700 dark:text-red-400 hover:bg-red-500/10"
                     >
                       Удалить
@@ -240,7 +297,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
             })}
           </tbody>
         </table>
-        {!isLoading && !filtered.length && (
+        {!isLoading && !entriesError && !filtered.length && (
           <div className="p-6 text-center">
             <p className="font-bold">Ничего не найдено</p>
             <p className="mt-1 text-sm opacity-60">Попробуйте изменить фильтры или сбросьте их.</p>
@@ -259,39 +316,59 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
         )}
       </div>
 
-      {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/40 p-4" onClick={() => setShowCreate(false)}>
-          <div className="mt-10 w-full max-w-2xl rounded-sm border bg-white p-5 shadow-xl dark:bg-stone-900" onClick={(e) => e.stopPropagation()}>
-            <h2 className="mb-3 text-lg font-bold">Новая запись</h2>
-            <EntryForm
-              collectionId={collection.id}
-              schema={schema}
-              onSaved={() => {
-                setShowCreate(false);
-                refresh();
-              }}
-              onCancel={() => setShowCreate(false)}
-            />
-          </div>
-        </div>
-      )}
+      {showCreate ? (
+        <Modal title="Новая запись" onClose={() => setShowCreate(false)}>
+          <EntryForm
+            collectionId={collection.id}
+            schema={schema}
+            onSaved={() => {
+              setShowCreate(false);
+              refresh();
+            }}
+            onCancel={() => setShowCreate(false)}
+          />
+        </Modal>
+      ) : null}
 
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-ink-950/40 p-4" onClick={() => setEditing(null)}>
-          <div className="mt-10 w-full max-w-2xl rounded-sm border bg-white p-5 shadow-xl dark:bg-stone-900" onClick={(e) => e.stopPropagation()}>
-            <h2 className="mb-3 text-lg font-bold">Редактировать запись</h2>
-            <EntryForm
-              initial={editing}
-              schema={schema}
-              onSaved={() => {
-                setEditing(null);
-                refresh();
-              }}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
-        </div>
-      )}
+      {editing ? (
+        <Modal title="Редактировать запись" onClose={() => setEditing(null)}>
+          <EntryForm
+            initial={editing}
+            schema={schema}
+            onSaved={() => {
+              setEditing(null);
+              refresh();
+            }}
+            onCancel={() => setEditing(null)}
+          />
+        </Modal>
+      ) : null}
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title="Удалить запись?"
+          destructive
+          pending={removeEntry.isPending}
+          confirmLabel="Удалить"
+          body={
+            <>
+              <p>
+                Запись «{pendingDelete.title}» будет удалена вместе с блоками, тегами и
+                историей ревизий. Отменить это нельзя.
+              </p>
+              {removeEntry.isError ? (
+                <p role="alert" className="mt-2 font-semibold text-red-700 dark:text-red-400">
+                  {errorReason(removeEntry.error)}
+                </p>
+              ) : null}
+            </>
+          }
+          onConfirm={() => removeEntry.mutate({ id: pendingDelete.id })}
+          onClose={() => {
+            if (!removeEntry.isPending) setPendingDelete(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

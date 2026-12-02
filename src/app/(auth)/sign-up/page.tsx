@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -42,7 +43,7 @@ export default function SignUpPage() {
           try {
             const res = await signUp.email({ name, email, password });
             if (res.error) {
-              setErr(res.error.message ?? "Ошибка регистрации");
+              setErr(errorReason(res.error, "Ошибка регистрации"));
             } else {
               router.push("/dashboard");
               router.refresh();
