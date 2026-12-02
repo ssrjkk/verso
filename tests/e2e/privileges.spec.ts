@@ -69,6 +69,7 @@ test("блок «Пользователи»: виден только ADMIN, см
   const ts = Date.now();
   const email = `e2e-role-ui-${ts}@example.dev`;
   const admin = await browser.newContext({ storageState: ADMIN });
+  const editor = await browser.newContext({ storageState: EDITOR });
   const viewer = await browser.newContext({ storageState: VIEWER });
   const anon = await browser.newContext();
   try {
@@ -96,8 +97,21 @@ test("блок «Пользователи»: виден только ADMIN, см
 
     const viewerPage = await viewer.newPage();
     await viewerPage.goto("/settings");
-    await expect(viewerPage.getByRole("heading", { name: "Настройки · API-ключи" })).toBeVisible();
+    // Раньше VIEWER видел разделы, каждый запрос которых отвечает FORBIDDEN:
+    // пустые списки с живыми на вид кнопками «Выпустить» и «Добавить». Теперь
+    // страница говорит, что управление доступно администратору, и не даёт
+    // ни одного действия, которое заведомо не сработает.
+    await expect(viewerPage.getByRole("heading", { name: "Настройки", exact: true })).toBeVisible();
+    await expect(viewerPage.getByRole("heading", { name: "API-ключи" })).toHaveCount(0);
+    await expect(viewerPage.getByRole("heading", { name: "Вебхуки" })).toHaveCount(0);
     await expect(viewerPage.getByRole("heading", { name: "Пользователи" })).toHaveCount(0);
+    await expect(viewerPage.getByRole("button", { name: "Выпустить" })).toHaveCount(0);
+    await expect(viewerPage.getByText(/доступны администратору/)).toBeVisible();
+
+    const editorPage = await editor.newPage();
+    await editorPage.goto("/settings");
+    await expect(editorPage.getByRole("heading", { name: "API-ключи" })).toHaveCount(0);
+    await expect(editorPage.getByText(/доступны администратору/)).toBeVisible();
   } finally {
     try {
       const all = await users(admin.request);
@@ -107,6 +121,7 @@ test("блок «Пользователи»: виден только ADMIN, см
       // cleanup best-effort: e2e.db пересоздаётся при следующем старте
     }
     await admin.close();
+    await editor.close();
     await viewer.close();
     await anon.close();
   }

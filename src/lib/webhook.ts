@@ -11,6 +11,16 @@ const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_ATTEMPTS = 3;
 const DEFAULT_BACKOFF_MS = 200;
 
+/**
+ * `DEFAULT_TIMEOUT_MS` — пауза в молчании: Node сбрасывает её при любом байте от
+ * сервера. Endpoint, который пишет неполные заголовки раз в 20 мс, остаётся
+ * «активным» вечно, и молчание никогда не наступает (замерено
+ * tests/unit/webhook-deadline.test.ts: до общего потолка вызов висел). Поэтому у
+ * всего обмена есть независимый потолок `WEBHOOK_TOTAL_MS_DEFAULT` — редиректы,
+ * DNS и тело соединения вместе.
+ */
+export const WEBHOOK_TOTAL_MS_DEFAULT = 15_000;
+
 // Флаг разрешён ТОЛЬКО явному тестовому харнессу (VERSO_TEST_HARNESS=1).
 // В проде с ним процесс обязан упасть, а не молча ходить по внутренней сети.
 if (
@@ -117,58 +127,98 @@ export async function sendWebhook(
   rawUrl: string,
   body: string,
   headers: Headers,
-  opts: { timeoutMs?: number; resolve?: (hostname: string) => Promise<ResolvedTarget> } = {},
+  opts: {
+    timeoutMs?: number;
+    totalMs?: number;
+    resolve?: (hostname: string) => Promise<ResolvedTarget>;
+  } = {},
 ): Promise<number> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const totalMs = Math.max(1, opts.totalMs ?? WEBHOOK_TOTAL_MS_DEFAULT);
   const resolve = opts.resolve ?? resolveTarget;
-  let current = validateWebhookUrl(rawUrl);
-  if (!current.ok) throw new Error(current.reason);
+  const start = validateWebhookUrl(rawUrl);
+  if (!start.ok) throw new Error(start.reason);
 
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const pageUrl = current.url;
-    const target = await resolve(pageUrl.hostname);
-    const response = await new Promise<{ status: number; location?: string }>((resolve, reject) => {
-      const onResponse = (res: http.IncomingMessage) => {
-        const status = res.statusCode ?? 0;
-        const location = typeof res.headers.location === "string" ? res.headers.location : undefined;
-        // Тело не читаем и не буферизуем.
-        res.destroy();
-        resolve({ status, location });
-      };
-      const options = {
-        method: "POST",
-        headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
-        timeout: timeoutMs,
-        autoSelectFamily: false,
-        lookup: (
-          _hostname: string,
-          _opts: dns.LookupOptions,
-          cb: (err: NodeJS.ErrnoException | null, address: string, family: number) => void,
-        ) => cb(null, target.address, target.family),
-      };
-      const req =
-        pageUrl.protocol === "https:"
-          ? https.request(
-              pageUrl,
-              { ...options, servername: pageUrl.hostname },
-              onResponse,
-            )
-          : http.request(pageUrl, options, onResponse);
-      req.on("timeout", () => req.destroy(new Error(`Таймаут вебхука (${timeoutMs} мс)`)));
-      req.on("error", reject);
-      req.end(body);
-    });
+  // Активный запрос хранится в объекте-держателе, чтобы потолок времени успевал
+  // его убить: иначе отказ Promise.race оставил бы соединение открытым до конца
+  // жизни процесса (утечка fd на каждом зависшем endpoint'е). Держатель, а не
+  // переменная, — потому что присваивание идёт из вложенного колбэка.
+  const active: { req: http.ClientRequest | null } = { req: null };
 
-    if (response.status >= 300 && response.status < 400 && response.location) {
-      if (hop === MAX_REDIRECTS) throw new Error("Слишком много редиректов");
-      const next = validateWebhookUrl(new URL(response.location, pageUrl).toString());
-      if (!next.ok) throw new Error(`Недопустимый редирект: ${next.reason}`);
-      current = next;
-      continue;
+  const walk = async (): Promise<number> => {
+    let pageUrl = start.url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const target = await resolve(pageUrl.hostname);
+      const response = await new Promise<{ status: number; location?: string }>(
+        (resolveResponse, rejectResponse) => {
+          const onResponse = (res: http.IncomingMessage) => {
+            const status = res.statusCode ?? 0;
+            const location =
+              typeof res.headers.location === "string" ? res.headers.location : undefined;
+            // Тело не читаем и не буферизуем.
+            res.destroy();
+            resolveResponse({ status, location });
+          };
+          const options = {
+            method: "POST",
+            headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
+            timeout: timeoutMs,
+            autoSelectFamily: false,
+            lookup: (
+              _hostname: string,
+              _opts: dns.LookupOptions,
+              cb: (err: NodeJS.ErrnoException | null, address: string, family: number) => void,
+            ) => cb(null, target.address, target.family),
+          };
+          const req =
+            pageUrl.protocol === "https:"
+              ? https.request(pageUrl, { ...options, servername: pageUrl.hostname }, onResponse)
+              : http.request(pageUrl, options, onResponse);
+          active.req = req;
+          req.on("timeout", () => req.destroy(new Error(`Таймаут вебхука (${timeoutMs} мс)`)));
+          req.on("error", rejectResponse);
+          req.on("close", () => {
+            if (active.req === req) active.req = null;
+          });
+          req.end(body);
+        },
+      );
+      if (response.status >= 300 && response.status < 400 && response.location) {
+        if (hop === MAX_REDIRECTS) throw new Error("Слишком много редиректов");
+        const next = validateWebhookUrl(new URL(response.location, pageUrl).toString());
+        if (!next.ok) throw new Error(`Недопустимый редирект: ${next.reason}`);
+        pageUrl = next.url;
+        continue;
+      }
+      return response.status;
     }
-    return response.status;
+    throw new Error("Слишком много редиректов");
+  };
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      walk(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          const deadlineError = new Error(`Вебхук не уложился в ${totalMs} мс`);
+          // Убиваем сокет с ошибкой: иначе запрос доживает до конца жизни
+          // процесса, а отказ Promise.race остаётся ничем не подтверждённым.
+          const req = active.req;
+          active.req = null;
+          req?.destroy(deadlineError);
+          reject(deadlineError);
+        }, totalMs);
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    // Если обмен завершился сам, соединение всё равно не оставляем висеть.
+    const req = active.req;
+    active.req = null;
+    req?.destroy();
   }
-  throw new Error("Слишком много редиректов");
 }
 
 export type DeliveryResult = { ok: boolean; status: number; error?: string };

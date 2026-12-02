@@ -20,7 +20,10 @@ export const createTRPCContext = async (opts: { headers: Headers }) => {
 export type TRPCContext = Awaited<ReturnType<typeof createTRPCContext>>;
 
 // zod 4 убрал ZodError#flatten — собираем ту же форму из error.issues.
-function flattenZodIssues(error: ZodError) {
+// Экспортируется: ровно эта форма читается интерфейсом через
+// src/lib/trpc-error.ts, и контракт «что видит правщик» проверяется тестом
+// tests/routers/entry-input-copy.test.ts на настоящих отказах входа.
+export function flattenZodIssues(error: ZodError) {
   const fieldErrors: Record<string, string[]> = {};
   const formErrors: string[] = [];
   for (const issue of error.issues) {
@@ -67,7 +70,10 @@ export const editorProcedure = protectedProcedure.use(({ ctx, next }) => {
   return next({ ctx });
 });
 
-// Доступно только ADMIN (схемы коллекций, API-ключи, удаление)
+// Доступно только ADMIN: коллекции, стадии workflow, медиатека (remove,
+// deleteMany), редиректы (removeRedirect), API-ключи, вебхуки и роли.
+// Удаление записи — editorProcedure (routers/entry.ts:497): MANAGER теряет
+// контент, но не конфигурацию, поэтому слово «удаление» сюда не подходит.
 export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.role !== "ADMIN") {
     throw new TRPCError({

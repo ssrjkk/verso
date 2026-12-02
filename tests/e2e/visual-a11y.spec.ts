@@ -44,6 +44,20 @@ async function themedPage(
   return { ctx, page: await ctx.newPage() };
 }
 
+/** Цвет, которым тема обязана рисовать кольцо фокуса (:focus-visible в globals.css).
+ *  Берём из самого токена, иначе гейт ловит переименование палитры вместо «кольца нет». */
+async function focusRingColor(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const dark = document.documentElement.classList.contains("dark");
+    const probe = document.createElement("div");
+    probe.style.color = `var(--color-${dark ? "accent-soft" : "accent"})`;
+    document.body.appendChild(probe);
+    const rgb = getComputedStyle(probe).color;
+    probe.remove();
+    return rgb;
+  });
+}
+
 async function settle(page: Page) {
   // Контент отрисован: первый заголовок виден (скелетоны уже сменились).
   await expect(page.locator("h1, h2").first()).toBeVisible({ timeout: 15000 });
@@ -99,7 +113,7 @@ test.describe.serial("visual: страницы × вьюпорты × темы",
     for (const vp of VIEWPORTS) {
       test(`${theme} ${vp.label}: скриншоты без горизонтального переполнения`, async ({ browser }) => {
         // 12 страниц × полный скриншот: на медленном CI 30 с мало.
-        test.setTimeout(90_000);
+        test.setTimeout(180_000);
         for (const p of pages()) {
           const { ctx, page } = await themedPage(
             browser,
@@ -127,7 +141,9 @@ test.describe.serial("visual: страницы × вьюпорты × темы",
 
   for (const theme of THEMES) {
     test(`axe ${theme}: 0 serious/critical на всех страницах`, async ({ browser }) => {
-      test.setTimeout(90_000);
+      // 12 страниц × (рендер + axe) на загруженном CI. 90 с один раз не хватило
+      // в полном прогоне; 180 с — запас без ослабления проверок.
+      test.setTimeout(180_000);
       const { ctx, page } = await themedPage(browser, theme, { w: 1440, h: 900 }, ADMIN);
       try {
         for (const p of pages()) {
@@ -181,11 +197,14 @@ test.describe.serial("visual: состояния, клавиатура, диал
     }
   });
 
-  test("клавиатура: Tab-порядок, фокус-кольцо #f97316", async ({ browser }) => {
+  test("клавиатура: Tab-порядок, фокус-кольцо цвета темы", async ({ browser }) => {
     const { ctx, page } = await themedPage(browser, "light", { w: 1440, h: 900 }, ADMIN);
     try {
       await page.goto("/board", { waitUntil: "domcontentloaded" });
       await settle(page);
+
+      const ring = await focusRingColor(page);
+      expect(ring, "--color-accent резолвится в цвет").toMatch(/^rgb/);
 
       const focused: string[] = [];
       let ringOk = false;
@@ -209,14 +228,14 @@ test.describe.serial("visual: состояния, клавиатура, диал
         if (!info) break;
         focused.push(`${info.tag}:${info.label}`);
         expect(info.visible, `таб ${i}: сфокусированное видимо`).toBe(true);
-        if (info.outline === "rgb(249, 115, 22)" || info.ring.includes("249, 115, 22")) {
+        if (info.outline === ring || info.ring.includes(ring)) {
           ringOk = true;
         }
       }
       expect(focused.length, "порядок содержит контролы").toBeGreaterThanOrEqual(8);
       // Порядок начинается с навигации/управления, карточки досок достижимы.
       expect(focused.some((f) => f.startsWith("A:") || f.startsWith("BUTTON:")), "ссылки/кнопки в порядке").toBe(true);
-      expect(ringOk, "фокус-кольцо #f97316 встречается").toBe(true);
+      expect(ringOk, `фокус-кольцо ${ring} встречается; порядок: ${focused.join(" | ")}`).toBe(true);
     } finally {
       await ctx.close();
     }
@@ -248,7 +267,7 @@ test.describe.serial("visual: состояния, клавиатура, диал
       await expect(card).toBeFocused();
       // Space поднимает карточку: вместо неё — dashed-плейсхолдер.
       await page.keyboard.press("Space");
-      const placeholder = page.locator("div.rounded-xl.border-dashed", { hasText: "E2E visual entry" });
+      const placeholder = page.getByTestId("kanban-drag-placeholder").filter({ hasText: "E2E visual entry" });
       await expect(placeholder, "drag started via keyboard").toBeVisible({ timeout: 10000 });
       // Esc отменяет перетаскивание: карточка возвращается.
       await page.keyboard.press("Escape");

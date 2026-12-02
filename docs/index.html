@@ -5,13 +5,27 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Verso — контент с редактурой, а не CRUD — SSRJKK</title>
 <meta name="description" content="Редакционный Headless CMS и блочный конструктор страниц: коллекции, ревизии, канбан редполитики и headless-выдача. Next.js 16, React 19, tRPC v11, Prisma 7, Better Auth. Axe 0 serious, MIT.">
+<link rel="canonical" href="https://ssrjkk.github.io/verso/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23ffffff'/%3E%3Cpath d='M7 8h5l4 11 4-11h5l-8 18h-2z' fill='%23262626'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Verso">
+<meta property="og:title" content="Verso — content with an editorial workflow">
+<meta property="og:description" content="Collections, revisions, kanban review and headless delivery in an editorial CMS.">
+<meta property="og:url" content="https://ssrjkk.github.io/verso/">
+<meta property="og:image" content="https://ssrjkk.github.io/verso/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Verso — editorial headless CMS">
+<meta name="twitter:description" content="Content with revisions and an editorial workflow, not plain CRUD.">
+<meta name="twitter:image" content="https://ssrjkk.github.io/verso/og-card.png">
 <meta name="theme-color" content="#ffffff">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
 :root{
-  /* The Pudding: белый индекс, typewriter-подписи, chunky serif, цветные рамки-истории */
+  /* The Pudding: бумажный индекс, typewriter-подписи, chunky serif, цветные рамки-истории */
   --paper:#ffffff;--charcoal:#262626;--graphite:#6d6d6d;--ash:#acacac;--ink:#000000;
   --serif:'Playfair Display','Iowan Old Style','Times New Roman',serif;
   --mono:'IBM Plex Mono',Menlo,Consolas,monospace;
@@ -245,10 +259,10 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
     <span class="issue-date">next.js 16 · react 19 · tRPC v11 · prisma 7 · better auth</span>
   </div>
   <h1>Контент с редактурой, а не CRUD.</h1>
-  <p class="intro">Рабочий цикл редакции: коллекции, ревизии, канбан редполитики и headless-выдача. Блоки собираются мышью или с клавиатурой, каждое сохранение остаётся снапшотом, каждый статус — шаг редполитики.</p>
+  <p class="intro">Рабочий цикл редакции: коллекции, ревизии, канбан редполитики и headless-выдача. Схема полей настраивается под отрасль — блог, услуги, товары, недвижимость. Блоки собираются мышью или с клавиатурой, каждое сохранение остаётся снапшотом, каждый статус — шаг редполитики.</p>
   <div class="btnrow">
     <a class="blockbtn lg" href="https://github.com/ssrjkk/verso#readme">Открыть репозиторий ↗</a>
-    <a class="ghostbtn lg" href="#start">Запуск за минуту</a>
+    <a class="ghostbtn lg" href="#start">Запуск на своём сервере</a>
   </div>
   <div class="mockwrap">
     <div class="hero-frame" style="--frame:#00a3a3">
@@ -306,8 +320,8 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
         <p>serious и critical нарушения отсутствуют — проверено автоматическим аудитом.</p>
       </div>
       <div class="fact">
-        <span class="issue-pill">e2e · скриншоты</span>
-        <p>e2e-тесты со скриншотными проверками интерфейса: регрессии видно сразу.</p>
+        <span class="issue-pill">e2e · overflow</span>
+        <p>Скриншоты всех ключевых страниц в 3 вьюпортах и 2 темах; горизонтальный overflow проверяется автоматически.</p>
       </div>
       <div class="fact">
         <span class="issue-pill">контраст ≥ 4.5:1</span>
@@ -343,8 +357,8 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
             <span class="chip">archived</span>
           </div>
         </div>
-        <h3>коллекции</h3>
-        <p class="teaser">Полный жизненный цикл записи: draft → in_review → scheduled → published → archived — и канбан редполитики поверх.</p>
+        <h3>коллекции и поля</h3>
+        <p class="teaser">Схема под отрасль — от цены товара до адреса объекта — и полный жизненный цикл записи: draft → in_review → scheduled → published → archived.</p>
       </article>
 
       <article class="story">
@@ -374,7 +388,7 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
           </div>
         </div>
         <h3>ревизии</h3>
-        <p class="teaser">Каждое сохранение оставляет снапшот; откат к любой версии — в один клик.</p>
+        <p class="teaser">Каждое сохранение оставляет снапшот; откат к любой версии — через подтверждение, чтобы не потерять несохранённые правки.</p>
       </article>
 
       <article class="story">
@@ -418,7 +432,7 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
           </div>
         </div>
         <h3>a11y</h3>
-        <p class="teaser">Axe не находит serious и critical; контраст держится не ниже 4.5:1.</p>
+        <p class="teaser">Axe не находит serious и critical; контраст обычного текста держится не ниже 4.5:1.</p>
       </article>
 
     </div>
@@ -440,13 +454,13 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
         <div class="frame" style="--frame:#2f8fff">
           <div class="mock">
             <span class="mtitle">headless api</span>
-            <div class="mcode">GET /api/v1/entries → 200</div>
+            <div class="mcode">GET /api/v1/posts → 200</div>
             <div class="mcode dim">ключ: vrs_live_9f2c…</div>
             <span class="chip">read-ключ видит только published</span>
           </div>
         </div>
         <h3>ключи vrs_live_…</h3>
-        <p class="teaser">Фронтенд забирает записи через GET /api/v1/entries; read-ключ отдаёт только опубликованное — черновики и правки не утекут.</p>
+        <p class="teaser">Фронтенд забирает записи через GET /api/v1/posts; read-ключ отдаёт только опубликованное — черновики и правки не утекут.</p>
       </article>
 
       <article class="story">
@@ -460,7 +474,7 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
           </div>
         </div>
         <h3>SSRF-safe вебхуки</h3>
-        <p class="teaser">Исходящие вебхуки с автоматическими ретраями; адресаты проверяются при сохранении — локальные хосты и приватные диапазоны недоступны.</p>
+        <p class="teaser">Исходящие вебхуки с автоматическими ретраями; адресаты проверяются при сохранении и перед каждой отправкой — локальные хосты и приватные диапазоны недоступны.</p>
       </article>
 
     </div>
@@ -543,9 +557,14 @@ pre{margin:0;padding:16px 18px;font:400 13.5px/1.8 var(--mono);color:var(--charc
       <div class="codebox">
         <div class="codehead"><span>терминал</span><button class="blockbtn" type="button" data-copy>Скопировать</button></div>
         <pre tabindex="0"><code>git clone https://github.com/ssrjkk/verso.git
-cd verso &amp;&amp; npm install &amp;&amp; npm run dev</code></pre>
+cd verso
+cp .env.example .env
+npm ci
+npm run db:migrate
+npm run db:seed
+npm run dev</code></pre>
       </div>
-      <p class="trustline">axe: 0 serious · e2e скриншотные проверки · mit</p>
+      <p class="trustline">axe: 0 serious · e2e overflow · mit</p>
     </div>
   </div>
 </section>
@@ -630,8 +649,16 @@ render(false);
 })();
 </script>
 
-<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"></script>
+<!-- SRI: чужой origin в <script> без integrity — это готовый путь к подмене
+     содержимого страницы, если CDN скомпрометирован. Хэсы посчитаны по байтам
+     gsap@3.13.0 (sha384, сошлись python hashlib и openssl); версия пиннута,
+     поэтому подмена ломает скрипт, а не молча попадает в DOM. -->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js"
+        integrity="sha384-HOvlOYPIs/zjoIkWUGXkVmXsjr8GuZLV+Q+rcPwmJOVZVpvTSXQChiN4t9Euv9Vc"
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js"
+        integrity="sha384-P8VzCVnT9NBUkMrpcIZrJbA7EBjJvh/fJS6PmP+4nLIM284DtsImIv8D0fFjIkeh"
+        crossorigin="anonymous" referrerpolicy="no-referrer"></script>
 <script>
 /* Моушен-слой витрин: вход хиро каскадом (текст + мокап), scroll-ревилы секций. GSAP по CDN. */
 (function () {

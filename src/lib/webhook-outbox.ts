@@ -16,7 +16,7 @@ import { deliverWebhook, type DeliveryResult } from "@/lib/webhook";
  * идемпотентным (например, по `id` события, если он появится в payload).
  */
 
-export const WEBHOOK_EVENTS = ["entry.published", "entry.updated"] as const;
+export const WEBHOOK_EVENTS = ["entry.published", "entry.updated", "form.submitted"] as const;
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
 
 export type WebhookDrainResult = {
@@ -36,8 +36,16 @@ export type WebhookDrainOptions = {
 
 const DEFAULT_MAX_ATTEMPTS = 8;
 const DEFAULT_BASE_BACKOFF_MS = 60_000;
-const DEFAULT_LEASE_MS = 10 * 60_000;
-const DEFAULT_BATCH_SIZE = 50;
+/**
+ * Lease должен пережить работу, которую он защищает: дрэйн идёт строки
+ * последовательно, и каждая может занять до общего потолка доставки
+ * (`WEBHOOK_TOTAL_MS_DEFAULT` в src/lib/webhook.ts). Иначе длинный дрэйн доживает
+ * до конца собственного lease, второй дрэйн пере-захватывает строку и отправляет
+ * событие повторно. Равнение `batch × total ≤ lease` проверяет
+ * tests/unit/webhook-deadline.test.ts.
+ */
+export const WEBHOOK_LEASE_MS_DEFAULT = 15 * 60_000;
+export const WEBHOOK_DRAIN_BATCH_DEFAULT = 50;
 const MAX_BACKOFF_MS = 6 * 60 * 60_000;
 const MAX_ERROR_LENGTH = 1000;
 const DEFAULT_RETENTION_DAYS = 30;
@@ -146,9 +154,12 @@ export async function enqueueWebhooks(
  *
  * Claim — условный `updateMany`: строка переходит в DELIVERING только если
  * всё ещё PENDING/DELIVERING и её `nextAttemptAt` не в будущем. Параллельные
- * drain'ы (тик, cron, kick после коммита) не отправляют одну строку дважды.
- * `nextAttemptAt` у DELIVERING — это lease: если процесс умер, строка снова
- * станет доступной после истечения срока.
+ * drain'ы (тик, cron, kick после коммита) не отправляют одну строку дважды — но
+ * только пока lease длиннее худшего дрэйна: `WEBHOOK_LEASE_MS_DEFAULT ≥
+ * WEBHOOK_DRAIN_BATCH_DEFAULT × WEBHOOK_TOTAL_MS_DEFAULT`. Менять одно из трёх
+ * чисел в одиночку нельзя, равенство проверяет
+ * tests/unit/webhook-deadline.test.ts. `nextAttemptAt` у DELIVERING — это и есть
+ * lease: если процесс умер, строка снова станет доступной после истечения срока.
  */
 export async function drainWebhookDeliveries(
   prisma: PrismaClient,
@@ -160,9 +171,9 @@ export async function drainWebhookDeliveries(
   const baseBackoffMs =
     options.baseBackoffMs ??
     envNumber("WEBHOOK_BASE_BACKOFF_MS", DEFAULT_BASE_BACKOFF_MS);
-  const leaseMs = options.leaseMs ?? envNumber("WEBHOOK_LEASE_MS", DEFAULT_LEASE_MS);
+  const leaseMs = options.leaseMs ?? envNumber("WEBHOOK_LEASE_MS", WEBHOOK_LEASE_MS_DEFAULT);
   const batchSize =
-    options.batchSize ?? envNumber("WEBHOOK_DRAIN_BATCH", DEFAULT_BATCH_SIZE);
+    options.batchSize ?? envNumber("WEBHOOK_DRAIN_BATCH", WEBHOOK_DRAIN_BATCH_DEFAULT);
 
   const due = await prisma.webhookDelivery.findMany({
     where: {

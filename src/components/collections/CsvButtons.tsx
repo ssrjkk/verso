@@ -1,12 +1,13 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useRef, useState, type ChangeEvent } from "react";
 import { trpc } from "@/trpc/client";
 
 type EntryStatus = "DRAFT" | "IN_REVIEW" | "SCHEDULED" | "PUBLISHED" | "ARCHIVED";
 
 const btnCls =
-  "rounded-lg border px-3 py-1.5 text-xs hover:border-[#f97316] disabled:opacity-50 whitespace-nowrap";
+  "rounded-sm border px-3 py-1.5 text-xs hover:border-accent disabled:opacity-50 whitespace-nowrap";
 
 export function ExportButton({
   collectionId,
@@ -42,7 +43,7 @@ export function ExportButton({
       a.remove();
       URL.revokeObjectURL(url);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка экспорта");
+      setError(errorReason(e, "Ошибка экспорта"));
     } finally {
       setBusy(false);
     }
@@ -54,7 +55,7 @@ export function ExportButton({
         {busy ? "Экспорт…" : (label ?? "Экспорт CSV")}
       </button>
       {error && (
-        <span role="alert" aria-live="polite" className="text-xs text-red-600 dark:text-red-500">
+        <span role="alert" aria-live="polite" className="text-xs text-red-700 dark:text-red-400">
           {error}
         </span>
       )}
@@ -74,13 +75,14 @@ export function ImportButton({
   const [state, setState] = useState<string | null>(null);
   const importCsv = trpc.collection.importCsv.useMutation({
     onSuccess: (res) => {
-      setState(`Импортировано: ${res.imported}, пропущено: ${res.skipped}`);
+      const invalid = "invalid" in res && res.invalid ? `, не прошло проверку полей: ${res.invalid}` : "";
+      setState(`Импортировано: ${res.imported}, пропущено: ${res.skipped}${invalid}`);
       utils.collection.list.invalidate();
       utils.collection.get.invalidate();
       utils.entry.list.invalidate();
       onDone?.(res);
     },
-    onError: (e) => setState(`Ошибка: ${e.message}`),
+    onError: (e) => setState(`Ошибка: ${errorReason(e)}`),
   });
 
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {

@@ -65,6 +65,52 @@ describe("input validation contracts", () => {
     expect(findUnique).toHaveBeenCalledTimes(1);
   });
 
+  // Вход SEO-полей обязан отвечать барьеру вывода. Значение, которое `safeImageUrl`
+  // или `safeExternalHref` отбрасывают, не должно сохраняться: на опубликованной
+  // странице каноника или og:image просто не будет, и правщик узнает об этом только
+  // из превью — через сохранение после сохранения.
+  it("entry.update: og и canonical — только формы, доживающие до вывода", async () => {
+    const reject = (input: Record<string, unknown>) =>
+      expect(caller("MANAGER").entry.update({ id: "e1", ...input })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+
+    await reject({ canonicalUrl: "//evil.example/x" });
+    await reject({ canonicalUrl: "/\\evil.example/x" });
+    await reject({ canonicalUrl: "https://site.test/a b" });
+    await reject({ canonicalUrl: "mailto:a@b.test" });
+    await reject({ ogImageUrl: "https://cdn.test/a b.png" });
+    await reject({ ogImageUrl: "https://cdn.test/a\\b.png" });
+    await reject({ ogImageUrl: "/uploads/og.png" });
+
+    const update = vi.fn(async (a: { data: Record<string, unknown> }) => ({
+      id: "e1",
+      status: "DRAFT",
+      ...a.data,
+    }));
+    const tx = {
+      entry: {
+        findUnique: vi.fn(async () => ({ updatedAt: new Date("2026-01-01T00:00:00.000Z") })),
+        update,
+      },
+      revision: { count: vi.fn(async () => 0), create: vi.fn(async () => ({})) },
+    };
+    const c = caller("MANAGER", {
+      $transaction: vi.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
+    });
+    await expect(
+      c.entry.update({ id: "e1", canonicalUrl: "/docs", ogImageUrl: "https://cdn.test/og.png?v=2" }),
+    ).resolves.toMatchObject({ id: "e1" });
+    expect(update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          canonicalUrl: "/docs",
+          ogImageUrl: "https://cdn.test/og.png?v=2",
+        }),
+      }),
+    );
+  });
+
   it("collection.create: пустое name -> ошибка", async () => {
     await expect(caller().collection.create({ name: "" })).rejects.toThrow();
   });
@@ -77,6 +123,40 @@ describe("input validation contracts", () => {
     await expect(
       caller("MANAGER").block.upsertMany({ entryId: "e1", blocks: [{ type: "NOPE" as never, order: 0 }] }),
     ).rejects.toThrow();
+  });
+
+  // Каждое сохранение блоков создаёт Revision со всеми propsJson, поэтому
+  // неограниченный payload = бесконечный рост БД от нажатий «сохранить».
+  // Проверяем и отклонение, и то, что до транзакции дело не доходит.
+  it("block.upsertMany: потолки по размеру, порядку и числу блоков", async () => {
+    const tx = vi.fn(async () => ({ blocks: [] }));
+    const prisma = { $transaction: tx };
+    const c = caller("MANAGER", prisma);
+    const at = (blocks: unknown[]) =>
+      expect(c.block.upsertMany({ entryId: "e1", blocks: blocks as never })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+
+    await at([{ type: "HERO", order: 0, propsJson: "x".repeat(50_001) }]);
+    await at(Array.from({ length: 61 }, (_, i) => ({ type: "HERO", order: i })));
+    // Каждый блок в своём потолке, но снимок превышают суммарный бюджет.
+    await at(Array.from({ length: 5 }, (_, i) => ({ type: "HERO", order: i, propsJson: "x".repeat(50_000) })));
+    await at([{ type: "HERO", order: 10_000 }]);
+    await at([{ type: "HERO", order: -1 }]);
+    await at([{ type: "HERO", order: 1.5 }]);
+    expect(tx).not.toHaveBeenCalled();
+
+    // 200 000 символов тела — ровно бюджет entry.fieldsJson: длинная
+    // публикация должна сохраняться, иначе потолок ломает продукт.
+    await expect(
+      c.block.upsertMany({
+        entryId: "e1",
+        blocks: Array.from({ length: 4 }, (_, i) => ({
+          type: "RICH_TEXT", order: i, propsJson: "x".repeat(50_000),
+        })),
+      }),
+    ).resolves.toEqual([]);
+    expect(tx).toHaveBeenCalledTimes(1);
   });
 
   it("webhook.create: кривой url и пустое имя -> ошибка", async () => {

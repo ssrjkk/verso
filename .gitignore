@@ -16,4 +16,5 @@ coverage/
 test-results/
 playwright-report/
 *.tsbuildinfo
+*.log
 next-env.d.ts

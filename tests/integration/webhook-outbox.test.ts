@@ -350,4 +350,94 @@ describe("webhook outbox", () => {
       "PENDING",
     ]);
   });
+
+  /**
+   * §6.3 «CRM лежит 10 минут / очередь 100».
+   *
+   * Смысл атаки — не «упало и поднялось», а «за долгое падение не потерялась ни
+   * одна заявка», поэтому бэкофф БОЕВОЙ (база 60 с, удвоение, 8 попыток), а не
+   * укороченный, как в тестах выше. При тике cron раз в минуту расход попыток за
+   * 10 минут: 0 → 60 → 180 → 420 с, следующая только на 900 с. Значит строки
+   * обязаны дожить до восстановления в статусе PENDING, а не сгореть в FAILED.
+   */
+  it("CRM лежит 10 минут: очередь из 100 заявок выживает и доезжает целиком", async () => {
+    let up = false;
+    const server = createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk: Buffer) => {
+        raw += chunk.toString();
+      });
+      req.on("end", () => {
+        if (!up) {
+          res.statusCode = 503;
+          res.end("crm down");
+          return;
+        }
+        hits.push({
+          path: req.url ?? "",
+          event: String(req.headers["x-verso-event"] ?? ""),
+          sign: String(req.headers["x-verso-sign"] ?? ""),
+          body: raw,
+        });
+        res.statusCode = 200;
+        res.end("ok");
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    if (!addr || typeof addr === "string") throw new Error("no port");
+
+    const endpoint = await createEndpoint({ port: addr.port });
+    for (let i = 0; i < 100; i += 1) {
+      expect(await enqueueWebhooks(prisma, "entry.published", { id: `lead-${i}` })).toBe(1);
+    }
+    expect(await prisma.webhookDelivery.count()).toBe(100);
+
+    const t0 = new Date(Date.now() + 60_000);
+    for (let minute = 0; minute <= 10; minute += 1) {
+      const now = new Date(t0.getTime() + minute * 60_000);
+      // Батч дрейна — 50 строк (WEBHOOK_DRAIN_BATCH_DEFAULT, webhook-outbox.ts:48),
+      // поэтому вычерпываем до нуля.
+      for (;;) {
+        const result = await drainWebhookDeliveries(prisma, { now });
+        if (result.claimed === 0) break;
+      }
+    }
+
+    expect(hits).toHaveLength(0);
+    const during = await prisma.webhookDelivery.findMany();
+    expect(during).toHaveLength(100);
+    expect(during.filter((row) => row.status === "FAILED")).toHaveLength(0);
+    expect(during.every((row) => row.status === "PENDING")).toBe(true);
+    expect(during.every((row) => row.attempts === 4)).toBe(true);
+    expect(during[0]).toMatchObject({ error: "HTTP 503", responseStatus: 503 });
+    expect(
+      (await prisma.webhookEndpoint.findUnique({ where: { id: endpoint.id } }))?.lastStatus,
+    ).toBe("503");
+
+    // CRM поднялась, но доставка придёт на следующем созревшим шаге бэкоффа
+    // (t0 + 900 с), а не мгновенно: это и есть измеренная цена простоя (журнал D8).
+    up = true;
+    for (;;) {
+      const result = await drainWebhookDeliveries(prisma, { now: new Date(t0.getTime() + 900_000) });
+      if (result.claimed === 0) break;
+    }
+
+    const after = await prisma.webhookDelivery.findMany();
+    expect(after.filter((row) => row.status === "DELIVERED")).toHaveLength(100);
+    expect(await prisma.webhookDelivery.count()).toBe(100);
+    expect(hits).toHaveLength(100);
+    // Ровно один раз на заявку: множество id = 100 значит «нет ни потери, ни дубля».
+    const ids = hits.map((hit) => String(JSON.parse(hit.body).data.id));
+    expect(new Set(ids).size).toBe(100);
+    // Бюджет времени здесь задан явно, потому что 400 доставок (100 заявок × 4
+    // попытки, а drain идёт последовательно по строкам — for..of в
+    // drainWebhookDeliveries, webhook-outbox.ts:195)
+    // измерены так: 1.3 с в одиночном прогоне, 3.9 с в полном `npm test` и 6.7 с
+    // в том же прогоне внутри Г1 (`.gate1.log`) — то есть дефолтные 5000 мс
+    // пересекаются из-за нагрузки остальных файлов, а не из-за регрессии в коде:
+    // все ассерты ниже проходят и в красном прогоне (`.evidence/v15-vitest-full.log`).
+    // 30 с — потолок для «донгде-зависло», а не для «медленно, но верно».
+  }, 30000);
 });
