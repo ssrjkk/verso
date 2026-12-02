@@ -2,7 +2,13 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, protectedProcedure, editorProcedure, adminProcedure } from "../trpc";
 import { testWebhook, validateWebhookUrl } from "@/lib/webhook";
-import { WEBHOOK_EVENTS, type WebhookEvent } from "@/lib/webhook-outbox";
+import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import {
+  enqueueWebhooks,
+  kickWebhookDrain,
+  WEBHOOK_EVENTS,
+  type WebhookEvent,
+} from "@/lib/webhook-outbox";
 import { mediaCreateIssue } from "@/lib/upload-validation";
 import { validateRedirect } from "@/lib/redirects";
 import { EntryStatus } from "@/lib/entry-status";
@@ -33,18 +39,44 @@ export const blockRouter = createTRPCRouter({
   upsertMany: editorProcedure
     .input(z.object({
       entryId: z.string(),
-      blocks: z.array(z.object({
-        id: z.string().optional(),
-        type: z.enum(["HERO", "FEATURES", "PRICING", "FAQ", "RICH_TEXT", "GALLERY", "CODE", "CTA"]),
-        order: z.number(),
-        isVisible: z.boolean().default(true),
-        propsJson: z.string().default("{}"),
-      })),
+      // Потолки обязательны: каждое сохранение блоков пишет snapshot со ВСЕМИ
+      // propsJson в новую Revision (строка ниже), то есть неограниченный блок
+      // размножается на каждое нажатие «сохранить». Бюджет взят как у
+      // entry.fieldsJson (200_000 в entry.update): блоки — единственное тело
+      // публикации, поэтому запихнуть весь текст в один propsJson должно быть
+      // можно, а вот суммарный размер снимка не имеет права быть больше
+      // разового снимка полей той же записи.
+      blocks: z
+        .array(z.object({
+          id: z.string().optional(),
+          type: z.enum(["HERO", "FEATURES", "PRICING", "FAQ", "RICH_TEXT", "GALLERY", "CODE", "CTA"]),
+          order: z.number().int().min(0).max(9_999),
+          isVisible: z.boolean().default(true),
+          propsJson: z.string().max(50_000).default("{}"),
+        }))
+        .max(60)
+        .superRefine((blocks, ctx) => {
+          const total = blocks.reduce((sum, b) => sum + b.propsJson.length, 0);
+          if (total > 200_000) {
+            ctx.addIssue({
+              code: "custom",
+              message: `Суммарный размер блоков ${total} превышает 200000 символов`,
+            });
+          }
+        }),
     }))
-    .mutation(async ({ ctx, input }) =>
+    .mutation(async ({ ctx, input }) => {
       // delete + createMany + чтение — одна транзакция: сбой посередине
-      // не должен оставить запись без блоков.
-      ctx.prisma.$transaction(async (tx) => {
+      // не должен оставить запись без блоков. Сохранение блоков — такая же
+      // правка контента, как entry.update: ревизия, activity и вебхук
+      // фиксируются атомарно с новым состоянием страницы.
+      const updated = await ctx.prisma.$transaction(async (tx) => {
+        const entry = await tx.entry.findUnique({
+          where: { id: input.entryId },
+          select: { id: true },
+        });
+        if (!entry) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
+
         await tx.pageBlock.deleteMany({ where: { entryId: input.entryId } });
         if (input.blocks.length) {
           await tx.pageBlock.createMany({
@@ -53,20 +85,84 @@ export const blockRouter = createTRPCRouter({
             })),
           });
         }
-        return tx.pageBlock.findMany({ where: { entryId: input.entryId }, orderBy: { order: "asc" } });
-      }),
-    ),
+        // updatedAt двигает список записей и снимок; include отдаёт новые блоки
+        // и теги для того же снапшота, что строит entry.update.
+        const fresh = await tx.entry.update({
+          where: { id: input.entryId },
+          data: { updatedAt: new Date() },
+          include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
+        });
+        const count = await tx.revision.count({ where: { entryId: input.entryId } });
+        await tx.revision.create({
+          data: {
+            entryId: input.entryId,
+            version: count + 1,
+            snapshotJson: buildEntrySnapshot(
+              fresh,
+              fresh.blocks,
+              fresh.tags.flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
+            ),
+            changeNote: "Обновление блоков",
+            authorId: ctx.user.id,
+          },
+        });
+        await tx.activityLog.create({
+          data: {
+            entryId: input.entryId,
+            userId: ctx.user.id,
+            action: "BLOCKS_UPDATED",
+            comment: "Блоки сохранены",
+          },
+        });
+        await enqueueWebhooks(tx, "entry.updated", fresh);
+        return fresh;
+      });
+      // Сеть — только после коммита, как в entry.update/publish.
+      kickWebhookDrain(ctx.prisma);
+      return updated.blocks;
+    }),
   remove: editorProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) =>
     ctx.prisma.pageBlock.delete({ where: { id: input.id } }),
   ),
 });
 
+// Доска и дашборд читают из записи шесть полей (board/page.tsx:28-34 плюс
+// publishedAt на dashboard/page.tsx:29), а `include: { entries: { include: { collection: true } } }`
+// тянул ещё fieldsJson (≤200k) и весь Collection со schemaJson (≤200k) —
+// на каждую карточку. Плюс строка без лимита: N записей = N×200k в одном
+// ответе. Проекция ниже отвечает только то, что рисуется, и ограничивает
+// колонку; `total` остаётся честным числом всех записей этапа.
+const BOARD_ENTRY_LIMIT = 500;
+
 export const workflowRouter = createTRPCRouter({
-  stages: protectedProcedure.query(({ ctx }) =>
-    ctx.prisma.workflowStage.findMany({ orderBy: { order: "asc" }, include: { entries: { include: { collection: true } } } }),
-  ),
+  stages: protectedProcedure.query(async ({ ctx }) => {
+    const stages = await ctx.prisma.workflowStage.findMany({
+      orderBy: { order: "asc" },
+      include: {
+        entries: {
+          orderBy: { updatedAt: "desc" },
+          take: BOARD_ENTRY_LIMIT + 1,
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            updatedAt: true,
+            publishedAt: true,
+            collection: { select: { name: true } },
+          },
+        },
+        _count: { select: { entries: true } },
+      },
+    });
+    return stages.map(({ entries, _count, ...stage }) => ({
+      ...stage,
+      entries: entries.slice(0, BOARD_ENTRY_LIMIT),
+      total: _count.entries,
+      truncated: _count.entries > BOARD_ENTRY_LIMIT,
+    }));
+  }),
   createStage: adminProcedure
-    .input(z.object({ name: z.string().min(1).max(200), color: z.string().default("#f97316"), targetState: EntryStatus.default("DRAFT") }))
+    .input(z.object({ name: z.string().min(1).max(200), color: z.string().default("#b23a2b"), targetState: EntryStatus.default("DRAFT") }))
     .mutation(async ({ ctx, input }) => {
       const count = await ctx.prisma.workflowStage.count();
       return ctx.prisma.workflowStage.create({ data: { ...input, order: count } });
@@ -277,7 +373,7 @@ export const webhookRouter = createTRPCRouter({
       secret: z.string().min(1).max(500),
       events: z.string().max(500).default("entry.published,entry.updated")
       .refine((v) => v.split(",").map((s) => s.trim()).filter(Boolean).every((s) => KNOWN_WEBHOOK_EVENTS.includes(s as WebhookEvent)), {
-        message: "Unknown event. Allowed: entry.published, entry.updated",
+        message: `Unknown event. Allowed: ${KNOWN_WEBHOOK_EVENTS.join(", ")}`,
       }),
       isActive: z.boolean().default(true),
     }))
@@ -291,7 +387,7 @@ export const webhookRouter = createTRPCRouter({
       url: WebhookUrl.optional(),
       secret: z.string().min(1).max(500).optional(),
       events: z.string().max(500).optional().refine((v) => v === undefined || v.split(",").map((s) => s.trim()).filter(Boolean).every((s) => KNOWN_WEBHOOK_EVENTS.includes(s as WebhookEvent)), {
-      message: "Unknown event. Allowed: entry.published, entry.updated",
+      message: `Unknown event. Allowed: ${KNOWN_WEBHOOK_EVENTS.join(", ")}`,
     }),
     }))
     .mutation(({ ctx, input }) => {

@@ -1,145 +1,116 @@
 # Verso
 
-[![CI](https://github.com/ssrjkk/verso/actions/workflows/ci.yml/badge.svg)](https://github.com/ssrjkk/verso/actions/workflows/ci.yml)
-![Node >= 20.9](https://img.shields.io/badge/node-%3E%3D20.9-339933?logo=node.js&logoColor=white)
-![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=next.js&logoColor=white)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)
-![License: MIT](https://img.shields.io/badge/license-MIT-f97316)
+> **Languages:** [English](README.md) · [Русский](README.ru.md)
 
-**Verso** — редакционный Headless CMS и блочный конструктор страниц.  
-Сделан для команд, которым нужен не «ещё один CRUD», а понятный рабочий цикл: коллекции → записи → ревизии → канбан редполитики → публикация → headless-выдача.
+Editorial headless CMS and block page builder for teams that need a complete
+workflow: collections, entries, revisions, editorial board, scheduling and headless
+delivery. The full Russian documentation is in [README.ru.md](README.ru.md).
 
-> Стек: **Next.js 16 (App Router)** · **React 19** · **tRPC v11** · **Prisma 7 + SQLite** · **Better Auth** · **Tailwind CSS v4** · **dnd-kit** · **Zod** · **Vitest** · **Playwright + axe**
+**Site:** https://ssrjkk.github.io/verso/  
+**Source:** https://github.com/ssrjkk/verso
 
----
+## Screenshot
 
-## Возможности
+![Verso](docs/screenshots/home.jpg)
 
-| Модуль | Что есть |
-|---|---|
-| **Контент** | Коллекции и записи со статусами `DRAFT → IN_REVIEW → SCHEDULED → PUBLISHED → ARCHIVED`, теги, поиск/фильтры |
-| **Конструктор** | Блочный page builder (HERO, FEATURES, PRICING, FAQ, RICH_TEXT, GALLERY, CODE, CTA) с drag-and-drop на dnd-kit (мышь + клавиатура) |
-| **Редполитика** | Канбан `/board`: перетаскивание карточек между этапами меняет статус; доступна клавиатурная работа |
-| **Ревизии** | Снапшоты изменений и откат в 1 клик |
-| **Медиа** | Загрузка с проверкой magic bytes, случайные имена на диске, ограничение типов/размера, безопасная отдача (`nosniff` + `sandbox` для `/uploads`) |
-| **SEO** | Редиректы (301/302), исполняемые в proxy до рендера; валидация путей/цепочек/циклов; атомарный счётчик hits |
-| **Календарь** | Задачи и планирование публикаций |
-| **Headless API** | `GET /api/v1/[collection]` по API-ключу (`x-api-key` или `Authorization: Bearer`, ключи формата `vrs_live_…`); READ-ключ видит только `PUBLISHED` |
-| **Вебхуки** | `entry.published`, `entry.updated` — транзакционный outbox: событие фиксируется вместе с записью, доставка с lease, exponential backoff и at-least-once; SSRF-безопасная, с сохранением статуса последней доставки |
-| **Планировщик** | `SCHEDULED → PUBLISHED` идемпотентно: `POST /api/cron/publish-due` (Bearer `CRON_SECRET`, fail-closed 503) или опциональный `PUBLISH_DUE_TICK_MS`; outbox добирается тиком каждые 60 с или `POST /api/cron/webhooks` |
-| **Доступ** | Роли `ADMIN` / `MANAGER` / `VIEWER`; signup → `VIEWER`; первый пользователь пустой БД → `ADMIN` атомарно; защита «последний админ» и запрет смены собственной роли в транзакции |
+## Features
 
-## Безопасность и надёжность (реализовано, не «планируется»)
+- Entry statuses: `DRAFT`, `IN_REVIEW`, `SCHEDULED`, `PUBLISHED`, `ARCHIVED`.
+- Per-collection field schemas with dynamic forms and server-side validation.
+- Block page builder with keyboard-accessible drag-and-drop.
+- Editorial Kanban board, revision snapshots and rollback behind a confirmation.
+- Media uploads with magic-byte checks, UUID filenames and sandboxed delivery.
+- SEO redirects with path, chain and cycle validation.
+- Publication calendar and idempotent scheduled publishing.
+- Headless API with scoped API keys and rate limits.
+- Headless intake: public form endpoint with server-side schema validation,
+  honeypot, per-IP rate limit and a body cap.
+- Transactional webhook outbox with retries and SSRF-safe delivery.
+- ADMIN, MANAGER and VIEWER roles with last-admin protection.
 
-- **Auth/roles:** роль не принимается от клиента; серверные guard’ы в tRPC (`protected`/`editor`/`admin`); UI не является границей доверия.
-- **Вебхуки:** только `http(s)`, запрет private/loopback/link-local/metadata по DNS+IP, переподключение к проверенному IP, ручные редиректы с перепроверкой, таймаут, без чтения тела. Флаг `WEBHOOK_ALLOW_PRIVATE=1` — только тестовый стенд; в прод-конфигурации процесс падает fail-fast.
-- **API:** ключи только в заголовках (никакого `?key=`), `lastUsedAt` с троттлингом, token-bucket лимиты (`/api/v1/*` и `/api/upload`, `429` + `Retry-After`); карта ведер ограничена 10k, чтобы флуд уникальных IP не раздувал память.
-- **Загрузки:** magic bytes, управляемые пути `/uploads/<folder>/<uuid>.<ext>`, реальные размеры; `media.create` не принимает произвольный URL/mime/size.
-- **Редиректы:** относительные безопасные пути, запрет open-redirect/циклов/длинных цепочек, исполнение в `src/proxy.ts`.
-- **Планировщик:** условный статусный флип в транзакции → параллельный запуск даёт ровно 1 ревизию / 1 вебхук на запись.
-- **Outbox вебхуков:** событие пишется в транзакции контента, claim/lease не даёт отправить строку дважды при параллельных тиках и инстансах; backoff хранится в БД и переживает рестарт. Гарантия at-least-once — получатель должен быть идемпотентным.
-- **A11y:** проверка axe `0 serious/critical` на ключевых страницах в light/dark, контраст ≥ 4.5:1 для обычного текста, видимое фокус-кольцо, клавиатурные сценарии (в т.ч. DnD), скриншотные проверки в e2e.
-- **Базовые headers:** `nosniff`, `Referrer-Policy`, `X-Frame-Options: SAMEORIGIN` (+ `sandbox` для uploads), `poweredByHeader: false`.
-- **SQLite:** миграции с baseline вместо `db push`, индексы под горячие запросы, `WAL` + `synchronous=NORMAL` + `foreign_keys=ON` + `busy_timeout=5000`; backup/restore и обновление — в [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
+## Quick start
 
-Подробности и компромиссы — в [`docs/DECISIONS.md`](docs/DECISIONS.md) (проблема → решение → почему → цена).
-
-## Быстрый старт
-
-Требования: **Node.js >= 20.9** (проверено на Node 22).
+Node.js 20.9 or newer is required.
 
 ```bash
 cp .env.example .env
-npm ci              # или npm install
-npm run db:migrate  # применить миграции Prisma
-npm run db:seed     # демо-данные и пользователи
-npm run dev         # http://localhost:3000
+npm ci
+npm run db:migrate
+npm run db:seed
+npm run dev
 ```
 
-Демо-аккаунты (создаются сидом), пароль **`Test12345!`**:
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` and the application URLs.
+Production requires a real auth secret; test-only switches are documented in
+`.env.example` and must not be enabled in production.
 
-| Email | Роль |
-|---|---|
-| `admin@verso.dev` | ADMIN |
-| `editor@verso.dev` | MANAGER |
-| `viewer@verso.dev` | VIEWER |
+## Checks
 
-## Переменные окружения
-
-См. [`.env.example`](.env.example). Ключевые:
-
-| Переменная | Назначение |
-|---|---|
-| `DATABASE_URL` | SQLite, по умолчанию `file:./prisma/dev.db` |
-| `BETTER_AUTH_SECRET` | Секрет auth: в проде обязателен, ≥32 символов, без `change-me`/`test`/`demo` (`openssl rand -base64 32`) |
-| `BETTER_AUTH_URL`, `NEXT_PUBLIC_APP_URL` | Базовые URL приложения |
-| `TRUSTED_ORIGINS` | Доп. origin через запятую (опционально) |
-| `CRON_SECRET` | Bearer-секрет для `POST /api/cron/publish-due` и `/api/cron/webhooks` (без него маршруты отдают **503**) |
-| `PUBLISH_DUE_TICK_MS` | Интервал самопубликации, мс (опционально; по умолчанию выключен) |
-| `WEBHOOK_DRAIN_TICK_MS` | Интервал доставки outbox, мс (по умолчанию `60000`; `0` выключает тик) |
-| `WEBHOOK_MAX_ATTEMPTS`, `WEBHOOK_BASE_BACKOFF_MS`, `WEBHOOK_LEASE_MS`, `WEBHOOK_DRAIN_BATCH` | Настройки повторов и пачки outbox (по умолчанию 8 попыток, 60 с, 10 мин, 50) |
-| `WEBHOOK_RETENTION_DAYS` | Сколько дней хранить `DELIVERED`/`FAILED` (по умолчанию 30; `0` — бессрочно) |
-| `AUTH_RATELIMIT=off` | **Только e2e/throwaway-БД:** отключает rate-limit входов (проверку секрета не ослабляет) |
-| `VERSO_TEST_HARNESS=1` | **Только e2e/throwaway-БД:** разрешает короткий/демо-секрет и `WEBHOOK_ALLOW_PRIVATE`; в проде небезопасен |
-| `WEBHOOK_ALLOW_PRIVATE=1` | **Только e2e** (требует `VERSO_TEST_HARNESS=1`); в прод-конфигурации — fail-fast |
-| `SEED_ALLOW=1` | **Только throwaway-инстанс:** разрешает `npm run db:seed` с демо-паролем на production |
-
-## API / интеграции
-
-- **Headless read:** `GET /api/v1/{collection}`  
-  Заголовок: `x-api-key: vrs_live_…` (или `Authorization: Bearer ...`). READ-ключ возвращает только опубликованные записи. Лимит запросов применяется; при превышении — `429` + `Retry-After`.
-- **Cron publish:** `POST /api/cron/publish-due`  
-  Заголовок: `Authorization: Bearer ${CRON_SECRET}`. Идемпотентно публикует просроченные `SCHEDULED`.
-- **Cron webhooks:** `POST /api/cron/webhooks`
-  Тот же Bearer-секрет. Добирает созревшие доставки outbox и возвращает `{claimed, delivered, retried, failed, pruned}`.
-- **Webhooks:** события `entry.published`, `entry.updated`; доставка at-least-once из транзакционного outbox, статусы и ошибки последней попытки сохраняются (без логирования секретов/приватных адресов в пользовательском UI). ADMIN видит последние доставки в настройках: статус, число попыток, HTTP-код и текст ошибки (payload и секреты не отдаются).
-- **Health:** `GET /api/health` — проба для балансировщика/uptime-монитора. Отвечает `200 {"status":"ok","checks":{"database":"ok"}}`, если SQLite доступна, и `503 {"status":"degraded","checks":{"database":"down"}}` без деталей ошибки. `Cache-Control: no-store`.
-- **Sitemap:** `/sitemap.xml` (канонический) и совместимый `/api/sitemap.xml`; `robots.txt` запрещает приватные разделы.
-
-## Скрипты
-
-| Команда | Что делает |
-|---|---|
-| `npm run dev` | Dev-сервер (с `prisma generate` в pre-hook) |
-| `npm run build` | `prisma generate` + production build |
-| `npm run start` | Запуск production-сборки |
-| `npm run typecheck` | `tsc --noEmit` (с `prisma generate` в pre-hook) |
-| `npm test` | Vitest (unit/integration) |
-| `npm run test:e2e` | Playwright (e2e, свой `e2e.db`, fresh-build guard) |
-| `npm run test:all` | **Полный гейт:** typecheck + vitest + build + e2e (как в CI) |
-| `npm run db:migrate` | `prisma migrate deploy` — применить миграции (dev/prod/CI) |
-| `npm run db:migrate:dev` | `prisma migrate dev` — создать миграцию локально |
-| `npm run db:migrate:check` | Проверка drift: миграции должны совпадать со `schema.prisma` |
-| `npm run db:push` | Быстрая синхронизация схемы **только для экспериментов**; не для CI/деплоя |
-| `npm run db:seed` | Сид демо-данных (с `prisma generate` в pre-hook; на production требует `SEED_ALLOW=1`) |
-| `npm run db:studio` | Prisma Studio |
-
-## Тестирование и CI
-
-- **Vitest:** 57 файлов / 592 теста (в т.ч. интеграции на реальном SQLite, миграции/PRAGMA, outbox/ретраи, health/rate-limit/SSRF/redirect/scheduler/auth/upload контракты).
-- **Playwright:** 39 e2e-файлов / 84 теста, включая axe-проверки доступности и визуальные/overflow сценарии.
-- **CI (GitHub Actions):** `npm ci` → Playwright Chromium → `npx prisma migrate deploy` → `npm run db:migrate:check` → `npm run test:all` на `ubuntu-latest` (Node 22), с `concurrency` и минимальными `permissions`. Локально воспроизводится тем же `npm run test:all` (e2e сам поднимает `e2e.db` миграциями).
-
-## Структура (ориентир)
-
-```text
-src/
-  app/                 # App Router: (auth), (dashboard), api/*, robots, sitemap, boundaries
-  components/          # UI, блоки конструктора, dashboard-компоненты
-  lib/                 # prisma/prisma-client, auth, roles, webhook, webhook-outbox, redirects, publish-due, upload, rate-limit
-  server/              # tRPC routers + context/procedures
-  proxy.ts             # auth + SEO redirects (до рендера)
-  instrumentation.ts   # тики publishDue и доставки outbox
-prisma/                # schema, seed, migrations, config
-tests/                 # vitest + e2e (playwright)
-docs/DECISIONS.md      # ADR-журнал
-docs/DEPLOYMENT.md     # деплой, backup/restore, обновление SQLite
+```bash
+npm test
+npm run lint
+npx tsc --noEmit
+npm run build
+npm run test:e2e
 ```
 
-## Решения и компромиссы
+## API
 
-Архитектурные решения зафиксированы в [`docs/DECISIONS.md`](docs/DECISIONS.md): для каждого пункта — **проблема → решение → почему → цена** (роли/bootstrap, вебхуки/SSRF, транзакционный outbox, редиректы, планировщик, headless-лимиты, загрузки/magic bytes, a11y/контраст, воспроизводимая установка, демо-доступы и инварианты публикации).
+- `GET /api/v1/{collection}` returns published entries for a read key. The list
+  is windowed: `?limit=` (default 50, capped at 100) and `?offset=` page through
+  it, and every response carries `meta` with `total`, `limit`, `offset`,
+  `returned` and `hasMore`, so a client can tell it did not read the whole
+  collection. Entries are heavy (up to 60 blocks plus a 200 KB field payload),
+  so an unbounded dump is not offered.
+- `POST /api/v1/{collection}` requires a `READ_WRITE` key.
+- `POST /api/public/forms/{idOrSlug}` accepts an intake submission from a public
+  form: JSON `{ fields: { ... } }`, body capped at 64 KB, 20 requests per minute
+  per IP, honeypot field discarded with the same `200` as a real submission.
+  Only active forms answer; inactive or unknown ones return `404`, oversized
+  bodies `413`, rate-limited clients `429` with `Retry-After`. No credentials.
+- A `Form` row is operator data, not a screen: this release ships the intake
+  without an admin UI. Create the row with Prisma or SQL — `slug`, `fieldsJson`
+  (the same field format as a collection schema) and `honeypotField` are all
+  that a submission needs; `isActive` is the on/off switch.
+- `POST /api/cron/publish-due` publishes due entries — up to 200 per call, with
+  `published`, `remaining` and `ids` in the response, so a monitor can see that
+  a backlog is still draining. The next tick takes the rest.
+- `POST /api/cron/webhooks` drains pending outbox deliveries.
+- Webhook events are `entry.published`, `entry.updated` and `form.submitted`;
+  each endpoint subscribes to a comma-separated subset.
 
-## Лицензия
+API keys belong in headers, never query strings. Cron routes require
+`Authorization: Bearer ${CRON_SECRET}`.
 
-[MIT](LICENSE) © 2026 Verso contributors
+## Stack
+
+Next.js 16, React 19, TypeScript, Tailwind CSS v4, tRPC, Prisma, SQLite, Better Auth,
+dnd-kit, Zod, Vitest, Playwright and axe.
+
+## Security
+
+- Server-side authorization guards and scoped API keys.
+- DNS and IP checks for webhook destinations, including redirects.
+- Controlled upload paths, MIME checks and size limits.
+- Output-side URL barriers, four of them: `safeImageUrl` for OG images,
+  `safeInternalPath` for redirects, `safeExternalHref` for custom `url` fields on
+  public pages and `asSafeHref` for block buttons. Each surface declares the
+  forms it allows — fields: absolute http(s) and a same-origin `/path`; block
+  buttons: the same plus `#anchor`, `mailto:` and `tel:`. `javascript:`, `data:`,
+  `//host`, `/\host` and values carrying spaces, control characters or backslashes
+  never become a link: the field prints as text, the button keeps its label with
+  `href="#"`.
+- Idempotent scheduling and transactional outbox.
+- SQLite WAL, foreign keys, migrations and backup/restore tooling.
+- Accessibility and security-header checks in E2E.
+
+## Documentation
+
+- [Russian README](README.ru.md)
+- [Architecture decisions](docs/DECISIONS.md)
+- [Deployment](docs/DEPLOYMENT.md)
+- [Security policy](SECURITY.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).

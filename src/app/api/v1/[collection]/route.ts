@@ -5,6 +5,12 @@ import { createHash } from "node:crypto";
 import { slugify } from "@/lib/slug";
 import { buildEntrySnapshot } from "@/lib/entry-snapshot";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
+import { getClientIp } from "@/lib/client-ip";
+import {
+  formatFieldErrors,
+  parseCollectionSchema,
+  validateEntryFieldValues,
+} from "@/lib/collection-schema";
 
 const CreateBody = z.object({
   title: z.string().trim().min(1).max(300),
@@ -22,13 +28,23 @@ const V1_WINDOW_MS = 60_000;
 // чтобы каждый GET не дёргал строку ключа.
 const TOUCH_THROTTLE_MS = 60_000;
 
-function clientIp(req: NextRequest): string {
-  const forwarded = req.headers.get("x-forwarded-for");
-  if (forwarded) {
-    const first = forwarded.split(",")[0]?.trim();
-    if (first) return first;
-  }
-  return req.headers.get("x-real-ip")?.trim() || "unknown";
+// Окно списка. Без него GET отдаёт всю коллекцию одним ответом, а запись тут
+// тяжёлая: до 60 блоков с propsJson ≤50k (суммарно ≤200k, content.ts) плюс
+// fieldsJson ≤200k — до ~400 KB на строку. Дефолт и потолок зафиксированы
+// числом и в юнит-тестах (tests/api/v1-route.test.ts): менять только вместе.
+const V1_DEFAULT_LIMIT = 50;
+const V1_MAX_LIMIT = 100;
+
+/**
+ * Ноль, дробное, отрицательное и мусор дают дефолт, а не «всё»: у части API
+ * limit=0 означает именно неограниченный дамп, и молча принять его значило бы
+ * оставить дыру за красивым параметром.
+ */
+function readWindowParam(raw: string | null, fallback: number): number {
+  if (raw === null || raw.trim() === "") return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) return fallback;
+  return n;
 }
 
 function extractRawKey(req: NextRequest): string | null {
@@ -56,7 +72,7 @@ async function checkKey(req: NextRequest) {
 }
 
 function limited(req: NextRequest) {
-  const verdict = checkRateLimit(`v1:${clientIp(req)}`, {
+  const verdict = checkRateLimit(`v1:${getClientIp(req.headers)}`, {
     capacity: V1_CAPACITY,
     windowMs: V1_WINDOW_MS,
   });
@@ -80,12 +96,32 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ coll
   const key = await checkKey(req);
   if (key === "expired") return NextResponse.json({ error: "API key expired" }, { status: 403 });
   if (!key) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  const entries = await prisma.entry.findMany({
-    where: { collection: { slug: collection }, status: "PUBLISHED" },
-    include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
-    orderBy: { publishedAt: "desc" },
+  const where = { collection: { slug: collection }, status: "PUBLISHED" };
+  const qs = req.nextUrl.searchParams;
+  const limit = Math.min(readWindowParam(qs.get("limit"), V1_DEFAULT_LIMIT), V1_MAX_LIMIT);
+  const offset = readWindowParam(qs.get("offset"), 0);
+  const [total, entries] = await Promise.all([
+    prisma.entry.count({ where }),
+    prisma.entry.findMany({
+      where,
+      include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
+      orderBy: { publishedAt: "desc" },
+      take: limit,
+      skip: offset,
+    }),
+  ]);
+  // limit в meta — применённый, а не запрошенный: клиент, попросивший 100000,
+  // должен видеть, что получил окно в 100, а не «всю коллекцию».
+  return NextResponse.json({
+    data: entries,
+    meta: {
+      total,
+      limit,
+      offset,
+      returned: entries.length,
+      hasMore: offset + entries.length < total,
+    },
   });
-  return NextResponse.json({ data: entries });
 }
 
 export async function POST(req: NextRequest, { params }: { params: Promise<{ collection: string }> }) {
@@ -123,6 +159,21 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ col
   }
   const body = parsed.data;
 
+  // Схема коллекции проверяется на сервере: Headless-клиент не может
+  // записать значение в обход ограничений, заданных в CMS.
+  const schema = parseCollectionSchema(col.schemaJson);
+  let fieldsJson = body.fieldsJson;
+  if (fieldsJson !== undefined || schema.length > 0) {
+    const checked = validateEntryFieldValues(schema, fieldsJson ?? "{}");
+    if (!checked.ok) {
+      return NextResponse.json(
+        { error: "Invalid fields", message: formatFieldErrors(checked.errors), details: checked.errors },
+        { status: 400 },
+      );
+    }
+    fieldsJson = checked.json;
+  }
+
   // Минимальный автор: первый ADMIN, иначе любой пользователь
   const author = await prisma.user.findFirst({ where: { role: "ADMIN" } }) ?? await prisma.user.findFirst();
   if (!author) return NextResponse.json({ error: "No users in system" }, { status: 500 });
@@ -138,7 +189,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ col
           title: body.title,
           slug: finalSlug,
           excerpt: body.excerpt,
-          fieldsJson: body.fieldsJson,
+          fieldsJson,
           authorId: author.id,
         },
       });

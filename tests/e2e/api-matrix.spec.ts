@@ -33,7 +33,19 @@ test.describe.serial("v1 scope matrix + viewer ban", () => {
     const read = await createKey(page, `e2e-read-${Date.now()}`, "READ");
     const get = await page.request.get("/api/v1/posts", { headers: { "x-api-key": read.raw } });
     expect(get.status()).toBe(200);
-    expect(await get.json()).toEqual({ data: expect.any(Array) });
+    // Контракт списка: окно + честный meta. Без meta клиент не может узнать,
+    // что прочитал не всю коллекцию.
+    const body = (await get.json()) as {
+      data: unknown[];
+      meta: { total: number; limit: number; offset: number; returned: number; hasMore: boolean };
+    };
+    expect(Array.isArray(body.data)).toBe(true);
+    expect(Object.keys(body).sort()).toEqual(["data", "meta"]);
+    expect(body.meta.limit).toBe(50);
+    expect(body.meta.offset).toBe(0);
+    expect(body.meta.returned).toBe(body.data.length);
+    expect(body.meta.total).toBeGreaterThanOrEqual(body.data.length);
+    expect(body.meta.hasMore).toBe(body.meta.total > body.data.length);
     const post = await page.request.post("/api/v1/posts", {
       headers: { "x-api-key": read.raw, "content-type": "application/json" },
       data: { title: "Should not be created" },

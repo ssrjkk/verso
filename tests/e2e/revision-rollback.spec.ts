@@ -33,9 +33,33 @@ test("revision rollback restores v1", async ({ page }) => {
 
   await page.goto(`/entries/${entry.id}`);
   await expect(page.getByText("История ревизий")).toBeVisible({ timeout: 15000 });
-  const v1 = page.getByRole("button", { name: /Откатить/ });
-  await expect(v1).toBeVisible({ timeout: 15000 });
-  await v1.click();
+  const rollback = page.getByRole("button", { name: "Откатить к версии 1" });
+  await expect(rollback).toBeVisible({ timeout: 15000 });
+
+  // Шаг 1: один клик только открывает подтверждение — запись не меняется.
+  await rollback.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("Откатить к версии v1")).toBeVisible();
+  await dialog.getByRole("button", { name: "Отмена" }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const cancelled = await trpc(page, "entry.get", { id: entry.id }, true);
+  expect((cancelled.op.result?.data.json as { title: string }).title).toBe(t2);
+
+  // Шаг 2: несохранённая правка видна в шапке и предупреждает внутри диалога.
+  await page.getByRole("button", { name: "+ Текст" }).click();
+  const dirty = page.getByText("Есть несохранённые правки блоков");
+  await expect(dirty).toBeVisible();
+  await rollback.click();
+  await expect(dialog.getByText(/будут потеряны/i)).toBeVisible();
+  await dialog.getByRole("button", { name: "Отмена" }).click();
+  await page.getByRole("button", { name: "Сохранить блоки" }).click();
+  await expect(dirty).toHaveCount(0);
+
+  // Шаг 3: подтверждённый откат восстанавливает v1.
+  await rollback.click();
+  await page.getByRole("button", { name: "Откатить", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText(t1).first()).toBeVisible({ timeout: 15000 });
 
   const got = await trpc(page, "entry.get", { id: entry.id }, true);

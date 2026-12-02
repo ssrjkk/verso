@@ -169,6 +169,38 @@ describe("entry.create", () => {
     });
   });
 
+  it("create: схема коллекции проверяет обязательные поля", async () => {
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      id: "c1",
+      schemaJson: JSON.stringify([
+        { key: "price", label: "Цена", type: "number", required: true },
+      ]),
+    });
+
+    await expect(
+      caller("MANAGER", db).entry.create({ collectionId: "c1", title: "T", fieldsJson: "{}" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Цена") });
+    expect(db.entry.create).not.toHaveBeenCalled();
+  });
+
+  it("create: поля нормализуются по схеме (число из строки)", async () => {
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      id: "c1",
+      schemaJson: JSON.stringify([
+        { key: "price", label: "Цена", type: "number", required: true },
+      ]),
+    });
+
+    await caller("MANAGER", db).entry.create({
+      collectionId: "c1",
+      title: "T",
+      fieldsJson: '{"price":"1250.50"}',
+    });
+    expect(db.entry.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ fieldsJson: '{"price":1250.5}' }) }),
+    );
+  });
+
   it("занятый slug получает суффикс -2 в пределах коллекции", async () => {
     (db.entry.findUnique as MockFn)
       .mockResolvedValueOnce({ id: "existing" })
@@ -297,6 +329,27 @@ describe("entry.update", () => {
     expect(db.revision.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ version: 5, changeNote: "План" }),
     });
+  });
+
+  it("update: поля проверяются схемой коллекции и нормализуются", async () => {
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      id: "c1",
+      schemaJson: JSON.stringify([
+        { key: "seats", label: "Мест", type: "number", required: true },
+      ]),
+    });
+
+    await expect(
+      caller("MANAGER", db).entry.update({ id: "e1", fieldsJson: '{"seats":""}' }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: expect.stringContaining("Мест") });
+    expect(db.entry.update).not.toHaveBeenCalled();
+
+    await caller("MANAGER", db).entry.update({ id: "e1", fieldsJson: '{"seats":"12"}' });
+    expect(db.entry.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { fieldsJson: '{"seats":12}' },
+      }),
+    );
   });
 
   it("DRAFT -> entry.updated после коммита", async () => {
@@ -488,6 +541,34 @@ describe("entry.restoreRevision", () => {
     expect(db.activityLog.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ action: "RESTORED_REVISION", comment: "Откат к версии 3" }),
     });
+  });
+  // Ревизия — четвёртая поверхность, печатающая SEO-поля: снимок пишется в тот же
+  // момент, когда вход ещё мог быть слабее. Откат не имеет права возвращать в живую
+  // запись адрес, который вывод всё равно отбрасывает, но и легальное значение
+  // сносить нельзя — иначе «починка» превращается в потерю данных.
+  it("откат не возвращает отклонённый og-адрес и сохраняет легальный каноник", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r1",
+      entryId: "e1",
+      snapshotJson: JSON.stringify({
+        entry: {
+          title: "Old",
+          ogImageUrl: "https://cdn.test/a b.png",
+          canonicalUrl: "https://site.test/a?v=1",
+        },
+        blocks: [],
+      }),
+      version: 2,
+    });
+    (db.revision.count as MockFn).mockResolvedValue(3);
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "cur" });
+
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" });
+
+    const data = (db.entry.update as MockFn).mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+    expect(data.title).toBe("Old");
+    expect(data.ogImageUrl).toBeNull();
+    expect(data.canonicalUrl).toBe("https://site.test/a?v=1");
   });
 });
 

@@ -35,9 +35,27 @@ describe("OgPreview: og-image", () => {
     it(`drops ${bad.slice(0, 24)}`, () => {
       const html = markup({ image: bad });
       expect(html).not.toContain("<img");
-      expect(html).toContain("Нет og-изображения");
+      expect(html).toContain("Адрес отклонён");
     });
   }
+
+  // «Нет og-изображения» — про пустое поле. Для заполненного, но отклонённого
+  // адреса эта фраза ложь: автор видит «я ничего не ввёл» там, где барьер сказал «нет».
+  it("пустое поле и отклонённый адрес называются разными словами", () => {
+    expect(markup({ image: "" })).toContain("Нет og-изображения");
+    expect(markup({})).toContain("Нет og-изображения");
+    const rejected = markup({ image: "https://cdn.test/a b.png" });
+    expect(rejected).not.toContain("Нет og-изображения");
+    expect(rejected).toContain("Адрес отклонён");
+  });
+
+  // Панель SEO держит свой живой регион для загрузки списка. Статичное «нет
+  // изображения» анонсировать нельзя: второй `role="status"` на странице ломает
+  // единственность региона, по которой читалка ведёт автора.
+  it("пустое состояние не живой регион, отказ — живой", () => {
+    expect(markup({ image: "" })).not.toContain('role="status"');
+    expect(markup({ image: "//evil.example/a.png" })).toContain('role="status"');
+  });
 
   // Загруженные в саму панель картинки хранятся путями того же origin.
   it("keeps same-origin paths", () => {
