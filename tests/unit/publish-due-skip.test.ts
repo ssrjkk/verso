@@ -13,6 +13,9 @@ describe("publishDue: конкурентный пропуск", () => {
     const tx = {
       entry: {
         findMany: vi.fn(async () => [due]),
+        // Очередь считается после тика: запись ушла в PUBLISHED у соперника,
+        // значит после нашего прогона просроченных не осталось.
+        count: vi.fn(async () => 0),
         // Другой прогон уже опубликовал запись между findMany и updateMany.
         updateMany: vi.fn(async () => ({ count: 0 })),
       },
@@ -25,7 +28,7 @@ describe("publishDue: конкурентный пропуск", () => {
 
     const out = await publishDue(prisma as never, new Date("2026-06-01T12:00:00.000Z"));
 
-    expect(out).toEqual([]);
+    expect(out).toEqual({ ids: [], remaining: 0 });
     expect(tx.revision.count).not.toHaveBeenCalled();
     expect(tx.revision.create).not.toHaveBeenCalled();
     expect(prisma.entry.findMany).not.toHaveBeenCalled();

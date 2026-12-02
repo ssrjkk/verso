@@ -1,5 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { COLLECTION_FIELD_TYPES } from "@/lib/collection-schema";
+import { COLLECTION_TEMPLATES } from "@/lib/collection-templates";
 
 export function AuthShell({
   title,
@@ -13,7 +15,7 @@ export function AuthShell({
   footer: ReactNode;
 }) {
   return (
-    <main className="min-h-screen bg-paper text-ink-950 dark:bg-ink-950 dark:text-[#f2ede2] lg:grid lg:grid-cols-[1.05fr_0.95fr]">
+    <main className="min-h-screen bg-paper text-ink-950 dark:bg-ink-950 dark:text-on-ink lg:grid lg:grid-cols-[1.05fr_0.95fr]">
       <section className="relative hidden overflow-hidden border-r border-ink-950/10 p-10 dark:border-white/10 lg:flex lg:flex-col lg:justify-between">
         <div aria-hidden="true" className="landing-grid absolute inset-0" />
         <Link
@@ -42,9 +44,12 @@ export function AuthShell({
           </p>
 
           <dl className="mt-8 grid grid-cols-3 gap-4 border-t border-ink-950/15 pt-5 dark:border-white/15">
+            {/* Числа берутся из массивов-источников: литерал «8» переживал
+                добавление девятого типа только ценой правки этой строки, а
+                лендинг и README утверждали бы разное. */}
             {[
-              { value: "8", label: "шаблонов" },
-              { value: "8", label: "типов полей" },
+              { value: String(COLLECTION_TEMPLATES.length), label: "шаблонов" },
+              { value: String(COLLECTION_FIELD_TYPES.length), label: "типов полей" },
               { value: "MIT", label: "лицензия" },
             ].map((item) => (
               <div key={item.label} className="flex flex-col-reverse gap-1">

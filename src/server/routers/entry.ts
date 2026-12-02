@@ -6,6 +6,8 @@ import { slugify } from "@/lib/slug";
 import { enqueueWebhooks, kickWebhookDrain } from "@/lib/webhook-outbox";
 import { EntryStatus, isEntryStatus } from "@/lib/entry-status";
 import { buildEntrySnapshot, parseEntrySnapshot } from "@/lib/entry-snapshot";
+import { safeExternalHref } from "@/lib/safe-link";
+import { safeImageUrl } from "@/lib/og-image";
 import {
   formatFieldErrors,
   parseCollectionSchema,
@@ -16,19 +18,26 @@ type DbClient = PrismaClient | Prisma.TransactionClient;
 
 // SEO-поля редактируются в панели записи. OG-картинка должна быть абсолютной
 // (её забирают соцсети), канонический URL может быть и путём от корня.
+// Оба ответа берёт барьер вывода: вход, который шире вывода, сохраняет значение,
+// которого на странице не будет, и правщик узнаёт об этом только из превью.
+// Сообщение называет поле само: интерфейс печатает причину как есть
+// (src/lib/trpc-error.ts), а ключ схемы (`ogImageUrl`) — это термин разработчика,
+// а не то, что правщик видит над полем. Формат «Поле: причина» — тот же, что в
+// collection-schema.ts:220.
 const absoluteHttpUrl = z
   .string()
   .trim()
-  .max(2000)
-  .refine((value) => /^https?:\/\//i.test(value), {
-    message: "Нужен абсолютный http(s)-URL",
-  });
+  .max(2000, "OG-изображение: не длиннее 2000 символов")
+  .refine(
+    (value) => /^https?:\/\//i.test(value) && safeImageUrl(value) !== "",
+    { message: "OG-изображение: нужен абсолютный http(s)-URL без пробелов и обратных слэшей" },
+  );
 const canonicalUrlInput = z
   .string()
   .trim()
-  .max(2000)
-  .refine((value) => value.startsWith("/") || /^https?:\/\//i.test(value), {
-    message: "URL должен начинаться с http(s):// или /",
+  .max(2000, "Канонический URL: не длиннее 2000 символов")
+  .refine((value) => safeExternalHref(value) !== "", {
+    message: "Канонический URL: должен начинаться с http(s):// или / (не //)",
   });
 
 // Свободный slug внутри коллекции: дубль названия получает -2, -3, …,
@@ -104,10 +113,10 @@ export const entryRouter = createTRPCRouter({
     .input(
       z.object({
         collectionId: z.string(),
-        title: z.string().min(1).max(300),
-        slug: z.string().max(150).optional(),
-        excerpt: z.string().max(5000).optional(),
-        fieldsJson: z.string().max(200_000).default("{}"),
+        title: z.string().min(1, "Заголовок: обязательное поле").max(300, "Заголовок: не длиннее 300 символов"),
+        slug: z.string().max(150, "Slug: не длиннее 150 символов").optional(),
+        excerpt: z.string().max(5000, "Анонс: не длиннее 5000 символов").optional(),
+        fieldsJson: z.string().max(200_000, "Поля записи: не длиннее 200000 символов").default("{}"),
         stageId: z.string().optional(),
       }),
     )
@@ -181,23 +190,23 @@ export const entryRouter = createTRPCRouter({
     .input(
       z.object({
         id: z.string(),
-        title: z.string().min(1).max(300).optional(),
-        slug: z.string().max(150).optional(),
-        excerpt: z.string().max(5000).optional(),
+        title: z.string().min(1, "Заголовок: обязательное поле").max(300, "Заголовок: не длиннее 300 символов").optional(),
+        slug: z.string().max(150, "Slug: не длиннее 150 символов").optional(),
+        excerpt: z.string().max(5000, "Анонс: не длиннее 5000 символов").optional(),
         status: EntryStatus.optional(),
-        fieldsJson: z.string().max(200_000).optional(),
-        seoTitle: z.string().max(200).optional(),
-        seoDescription: z.string().max(500).optional(),
+        fieldsJson: z.string().max(200_000, "Поля записи: не длиннее 200000 символов").optional(),
+        seoTitle: z.string().max(200, "SEO-заголовок: не длиннее 200 символов").optional(),
+        seoDescription: z.string().max(500, "SEO-описание: не длиннее 500 символов").optional(),
         ogImageUrl: absoluteHttpUrl.nullable().optional(),
         canonicalUrl: canonicalUrlInput.nullable().optional(),
         noIndex: z.boolean().optional(),
         // null — явное снятие расписания; undefined — «не трогать».
         scheduledFor: z
           .string()
-          .refine((v) => !Number.isNaN(Date.parse(v)), { message: "Некорректная дата" })
+          .refine((v) => !Number.isNaN(Date.parse(v)), { message: "Запланировать на: некорректные дата или время" })
           .nullable()
           .optional(),
-        changeNote: z.string().max(1000).optional(),
+        changeNote: z.string().max(1000, "Комментарий к изменению: не длиннее 1000 символов").optional(),
         // Оптимистичная блокировка: UI присылает updatedAt прочитанной версии.
         // Расхождение = кто-то сохранился раньше -> CONFLICT вместо тихой потери правок.
         expectedUpdatedAt: z.string().optional(),
@@ -341,7 +350,8 @@ export const entryRouter = createTRPCRouter({
       return entry;
     }),
 
-  // Откат к любой предыдущей ревизии в 1 клик
+  // Откат к любой предыдущей ревизии: один вызов API, а подтверждение разрушительного
+  // действия — на стороне интерфейса (entries/[id]/page.tsx, V8).
   restoreRevision: editorProcedure
     .input(z.object({ entryId: z.string(), revisionId: z.string() }))
     .mutation(async ({ ctx, input }) => {
@@ -370,11 +380,14 @@ export const entryRouter = createTRPCRouter({
         if (typeof snapEntry.seoDescription === "string" || snapEntry.seoDescription === null) {
           data.seoDescription = snapEntry.seoDescription;
         }
+        // Снимок мог быть написан, когда вход пропускал больше: откат обязан
+        // вернуть поля тем же барьером, что и вывод, а не восстановить адрес,
+        // которого на странице всё равно не будет.
         if (typeof snapEntry.ogImageUrl === "string" || snapEntry.ogImageUrl === null) {
-          data.ogImageUrl = snapEntry.ogImageUrl;
+          data.ogImageUrl = safeImageUrl(snapEntry.ogImageUrl ?? undefined) || null;
         }
         if (typeof snapEntry.canonicalUrl === "string" || snapEntry.canonicalUrl === null) {
-          data.canonicalUrl = snapEntry.canonicalUrl;
+          data.canonicalUrl = safeExternalHref(snapEntry.canonicalUrl ?? undefined) || null;
         }
         if (typeof snapEntry.noIndex === "boolean") data.noIndex = snapEntry.noIndex;
         if (isEntryStatus(snapEntry.status)) data.status = snapEntry.status;

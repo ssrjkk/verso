@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { safeExternalHref } from "@/lib/safe-link";
 
 /**
  * Схема полей коллекции.
@@ -264,15 +265,23 @@ function validateOne(
       if (typeof value !== "string") {
         return { ok: false, error: `${label}: укажите ссылку` };
       }
+      const raw = value.trim();
+      let url: URL;
       try {
-        const url = new URL(value);
-        if (url.protocol !== "http:" && url.protocol !== "https:") {
-          return { ok: false, error: `${label}: только http(s)-ссылки` };
-        }
-        return { ok: true, value };
+        url = new URL(raw);
       } catch {
         return { ok: false, error: `${label}: некорректная ссылка` };
       }
+      if (url.protocol !== "http:" && url.protocol !== "https:") {
+        return { ok: false, error: `${label}: только http(s)-ссылки` };
+      }
+      // Барьер вывода отбрасывает адрес с пробелом, обратным слэшем или управлением
+      // символом, и страница печатает такое значение текстом. Вход обязан отказывать
+      // по тому же ответу, иначе «ссылка» сохраняется и молча перестаёт быть ссылкой.
+      if (safeExternalHref(raw) === "") {
+        return { ok: false, error: `${label}: ссылка соберётся текстом, а не ссылкой` };
+      }
+      return { ok: true, value };
     }
     case "email":
       return typeof value === "string" && isValidEmail(value)

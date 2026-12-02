@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { trpc } from "@/trpc/client";
@@ -7,6 +8,9 @@ import { useSession } from "@/lib/auth-client";
 import { slugify } from "@/lib/slug";
 import { ExportButton, ImportButton } from "@/components/collections/CsvButtons";
 import { SchemaEditor } from "@/components/collections/SchemaEditor";
+import { ConfirmDialog } from "@/components/modal";
+import { can, roleOf } from "@/lib/client-roles";
+import { pluralRu } from "@/lib/text";
 import {
   checkCollectionSchema,
   parseCollectionSchema,
@@ -14,12 +18,26 @@ import {
 } from "@/lib/collection-schema";
 
 const ICONS = ["FileText", "Newspaper", "Folder", "LayoutGrid", "BookOpen", "ShoppingBag"];
+const labelCls = "text-xs font-semibold uppercase tracking-wide opacity-60";
+const inputCls =
+  "rounded-sm border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent";
 
 export default function CollectionsPage() {
   const utils = trpc.useUtils();
   const { data: session } = useSession();
-  const isAdmin = (session?.user as { role?: string } | undefined)?.role === "ADMIN";
-  const { data, isLoading } = trpc.collection.list.useQuery();
+  // Те же три ступени, что на сервере (src/server/trpc.ts:52-79): показывать
+  // кнопку, которая гарантированно вернёт FORBIDDEN, — значит учить пользователя,
+  // что он что-то сломал. Разрешения по-прежнему проверяет сервер.
+  const role = roleOf(session?.user as { role?: string } | undefined);
+  const isAdmin = can.admin(role);
+  const isEditor = can.edit(role);
+  const {
+    data,
+    isLoading,
+    isError: listError,
+    error: listErrorInfo,
+    refetch: refetchList,
+  } = trpc.collection.list.useQuery();
   const create = trpc.collection.create.useMutation({
     onSuccess: () => {
       utils.collection.list.invalidate();
@@ -30,7 +48,10 @@ export default function CollectionsPage() {
     },
   });
   const remove = trpc.collection.remove.useMutation({
-    onSuccess: () => utils.collection.list.invalidate(),
+    onSuccess: () => {
+      utils.collection.list.invalidate();
+      setPendingDelete(null);
+    },
   });
   const update = trpc.collection.update.useMutation({
     onSuccess: () => {
@@ -45,6 +66,12 @@ export default function CollectionsPage() {
   const [icon, setIcon] = useState("FileText");
   const [createFields, setCreateFields] = useState<CollectionField[]>([]);
   const [error, setError] = useState<string | null>(null);
+  // Удаление коллекции сносит и все её записи — один клик подтверждением не считается.
+  const [pendingDelete, setPendingDelete] = useState<{
+    id: string;
+    name: string;
+    entries: number;
+  } | null>(null);
 
   // Inline-редактирование карточки: name + description. Slug — только текст:
   // это часть URL Headless API, его смена ломает интеграции.
@@ -75,13 +102,12 @@ export default function CollectionsPage() {
         icon,
         fields: createFields,
       },
-      { onError: (e) => setError(e.message) },
+      { onError: (e) => setError(errorReason(e)) },
     );
   };
 
-  const handleDelete = (id: string, collectionName: string) => {
-    if (!window.confirm(`Удалить коллекцию «${collectionName}» вместе со всеми записями?`)) return;
-    remove.mutate({ id });
+  const handleDelete = () => {
+    if (pendingDelete) remove.mutate({ id: pendingDelete.id });
   };
 
   const startEdit = (c: {
@@ -110,7 +136,7 @@ export default function CollectionsPage() {
     }
     update.mutate(
       { id, name: editName.trim(), description: editDesc.trim(), fields: editFields },
-      { onError: (e) => setEditError(e.message) },
+      { onError: (e) => setEditError(errorReason(e)) },
     );
   };
 
@@ -118,34 +144,57 @@ export default function CollectionsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="font-display text-2xl font-extrabold">Коллекции</h1>
 
-      <section className="rounded-sm border p-4 flex flex-col gap-3">
-        <h2 className="font-bold">Новая коллекция</h2>
+      {isAdmin && (
+      <section className="rounded-sm border p-4 flex flex-col gap-3" aria-labelledby="new-collection-title">
+        <h2 id="new-collection-title" className="font-bold">Новая коллекция</h2>
         <div className="grid sm:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <label htmlFor="collection-name" className={labelCls}>
+              Название
+            </label>
+            <input
+              id="collection-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Название коллекции"
+              className={inputCls}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="collection-slug" className={labelCls}>
+              Slug
+            </label>
+            <input
+              id="collection-slug"
+              value={slug}
+              onChange={(e) => setSlug(e.target.value)}
+              placeholder="авто из названия"
+              className={`${inputCls} font-mono`}
+            />
+          </div>
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="collection-desc" className={labelCls}>
+            Описание
+          </label>
           <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Название коллекции"
-            className="rounded-sm border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent"
-          />
-          <input
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-            placeholder="slug (авто из названия)"
-            className="rounded-sm border bg-transparent px-3 py-2 text-sm font-mono outline-none focus:border-accent"
+            id="collection-desc"
+            value={desc}
+            onChange={(e) => setDesc(e.target.value)}
+            placeholder="Что здесь публикуется"
+            className={inputCls}
           />
         </div>
-        <input
-          value={desc}
-          onChange={(e) => setDesc(e.target.value)}
-          placeholder="Описание"
-          className="rounded-sm border bg-transparent px-3 py-2 text-sm outline-none focus:border-accent"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs opacity-60">Иконка:</span>
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-labelledby="collection-icon-label">
+          <span id="collection-icon-label" className="text-xs opacity-60">
+            Иконка:
+          </span>
           {ICONS.map((ic) => (
             <button
               key={ic}
+              type="button"
               onClick={() => setIcon(ic)}
+              aria-pressed={icon === ic}
               className={`rounded-sm border px-3 py-1.5 text-xs ${icon === ic ? "border-accent font-semibold" : ""}`}
             >
               {ic}
@@ -173,9 +222,14 @@ export default function CollectionsPage() {
             />
           </div>
         </details>
-        {error && <p className="text-sm text-red-700 dark:text-red-400">{error}</p>}
+        {error && (
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+            {error}
+          </p>
+        )}
         <div>
           <button
+            type="button"
             onClick={handleCreate}
             disabled={create.isPending}
             className="rounded-sm bg-accent-strong px-4 py-2 text-sm font-semibold text-white hover:bg-accent-deep disabled:opacity-50"
@@ -184,6 +238,23 @@ export default function CollectionsPage() {
           </button>
         </div>
       </section>
+      )}
+
+      {listError && (
+        <div
+          role="alert"
+          className="rounded-sm border border-red-300 p-4 text-sm text-red-700 dark:text-red-400"
+        >
+          Не удалось загрузить коллекции: {errorReason(listErrorInfo)}
+          <button
+            type="button"
+            onClick={() => refetchList()}
+            className="ml-3 rounded-sm border px-3 py-1 text-xs font-semibold text-current"
+          >
+            Повторить
+          </button>
+        </div>
+      )}
 
       {isLoading && (
         <div className="grid sm:grid-cols-2 gap-3" aria-label="Загрузка коллекций" role="status">
@@ -218,11 +289,9 @@ export default function CollectionsPage() {
             </Link>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-mono opacity-60">/{c.slug}</span>
-              <span
-                className="rounded-full bg-accent/12 px-2.5 py-0.5 font-bold text-accent-ink dark:text-accent-soft"
-                aria-label={`Записей: ${c._count.entries}`}
-              >
-                {c._count.entries} записей
+              <span className="rounded-full bg-accent/12 px-2.5 py-0.5 font-bold text-accent-ink dark:text-accent-soft">
+                {c._count.entries}{" "}
+                {pluralRu(c._count.entries, "запись", "записи", "записей")}
               </span>
             </div>
             {c.description && editingId !== c.id && <div className="text-sm opacity-80">{c.description}</div>}
@@ -275,9 +344,14 @@ export default function CollectionsPage() {
                     />
                   </div>
                 </details>
-                {editError && <p className="text-xs text-red-700 dark:text-red-400">{editError}</p>}
+                {editError && (
+                  <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+                    {editError}
+                  </p>
+                )}
                 <div className="flex gap-2">
                   <button
+                    type="button"
                     onClick={() => handleSaveEdit(c.id)}
                     disabled={update.isPending}
                     className="rounded-sm bg-accent-strong px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-deep disabled:opacity-50"
@@ -285,6 +359,7 @@ export default function CollectionsPage() {
                     {update.isPending ? "Сохранение…" : "Сохранить"}
                   </button>
                   <button
+                    type="button"
                     onClick={() => setEditingId(null)}
                     className="rounded-sm border px-3 py-1.5 text-xs"
                   >
@@ -299,6 +374,7 @@ export default function CollectionsPage() {
               </Link>
               {isAdmin && editingId !== c.id && (
                 <button
+                  type="button"
                   onClick={() => startEdit(c)}
                   className="rounded-sm border px-3 py-1.5 text-xs hover:border-accent"
                 >
@@ -306,26 +382,66 @@ export default function CollectionsPage() {
                 </button>
               )}
               <ExportButton collectionId={c.id} />
-              <button
-                onClick={() => handleDelete(c.id, c.name)}
-                disabled={remove.isPending}
-                aria-label={`Удалить ${c.name}`}
-                className="rounded-sm border border-red-500/50 px-3 py-1.5 text-xs text-red-700 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50"
-              >
-                Удалить
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setPendingDelete({ id: c.id, name: c.name, entries: c._count.entries })
+                  }
+                  disabled={remove.isPending}
+                  aria-label={`Удалить ${c.name}`}
+                  className="rounded-sm border border-red-500/50 px-3 py-1.5 text-xs text-red-700 dark:text-red-400 hover:bg-red-500/10 disabled:opacity-50"
+                >
+                  Удалить
+                </button>
+              )}
             </div>
-            <ImportButton collectionId={c.id} onDone={() => utils.collection.list.invalidate()} />
+            {isEditor && (
+              <ImportButton collectionId={c.id} onDone={() => utils.collection.list.invalidate()} />
+            )}
           </div>
           );
         })}
-        {!isLoading && !data?.length && (
+        {!isLoading && !listError && !data?.length && (
           <div className="rounded-sm border border-dashed p-8 text-center">
-            <p className="font-bold">Создайте первую коллекцию</p>
-            <p className="mt-1 text-sm opacity-60">Заполните форму выше — slug подставится автоматически.</p>
+            <p className="font-bold">
+              {data?.length === 0 && isAdmin ? "Создайте первую коллекцию" : "Коллекций пока нет"}
+            </p>
+            <p className="mt-1 text-sm opacity-60">
+              {isAdmin
+                ? "Заполните форму выше — slug подставится автоматически."
+                : "Коллекции создаёт администратор редакции."}
+            </p>
           </div>
         )}
       </div>
+
+      {pendingDelete ? (
+        <ConfirmDialog
+          title="Удалить коллекцию?"
+          destructive
+          pending={remove.isPending}
+          confirmLabel="Удалить коллекцию"
+          body={
+            <>
+              <p>
+                Коллекция «{pendingDelete.name}» и её {pendingDelete.entries}{" "}
+                {pluralRu(pendingDelete.entries, "запись", "записи", "записей")} будут удалены
+                вместе с блоками, тегами и историей ревизий. Отменить это нельзя.
+              </p>
+              {remove.isError ? (
+                <p role="alert" className="mt-2 font-semibold text-red-700 dark:text-red-400">
+                  {errorReason(remove.error)}
+                </p>
+              ) : null}
+            </>
+          }
+          onConfirm={handleDelete}
+          onClose={() => {
+            if (!remove.isPending) setPendingDelete(null);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

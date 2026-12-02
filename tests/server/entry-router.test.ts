@@ -542,6 +542,34 @@ describe("entry.restoreRevision", () => {
       data: expect.objectContaining({ action: "RESTORED_REVISION", comment: "Откат к версии 3" }),
     });
   });
+  // Ревизия — четвёртая поверхность, печатающая SEO-поля: снимок пишется в тот же
+  // момент, когда вход ещё мог быть слабее. Откат не имеет права возвращать в живую
+  // запись адрес, который вывод всё равно отбрасывает, но и легальное значение
+  // сносить нельзя — иначе «починка» превращается в потерю данных.
+  it("откат не возвращает отклонённый og-адрес и сохраняет легальный каноник", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r1",
+      entryId: "e1",
+      snapshotJson: JSON.stringify({
+        entry: {
+          title: "Old",
+          ogImageUrl: "https://cdn.test/a b.png",
+          canonicalUrl: "https://site.test/a?v=1",
+        },
+        blocks: [],
+      }),
+      version: 2,
+    });
+    (db.revision.count as MockFn).mockResolvedValue(3);
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "cur" });
+
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" });
+
+    const data = (db.entry.update as MockFn).mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+    expect(data.title).toBe("Old");
+    expect(data.ogImageUrl).toBeNull();
+    expect(data.canonicalUrl).toBe("https://site.test/a?v=1");
+  });
 });
 
 describe("entry.publish/remove", () => {

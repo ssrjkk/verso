@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -78,7 +79,7 @@ function KanbanColumn({
   stage,
   activeId,
 }: {
-  stage: { id: string; name: string; color: string; entries: Card[] };
+  stage: { id: string; name: string; color: string; entries: Card[]; total: number; truncated: boolean };
   activeId: string | null;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
@@ -92,8 +93,13 @@ function KanbanColumn({
       <div className="mb-2 flex items-center gap-2 text-sm font-bold">
         <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: stage.color }} />
         <span className="truncate">{stage.name}</span>
-        <span className="ml-auto rounded-full border px-2 py-0.5 text-xs opacity-70">{stage.entries.length}</span>
+        <span className="ml-auto rounded-full border px-2 py-0.5 text-xs opacity-70">{stage.total}</span>
       </div>
+      {stage.truncated ? (
+        <p className="mb-2 text-[11px] text-stone-600 dark:text-stone-400">
+          Показаны последние {stage.entries.length} из {stage.total}.
+        </p>
+      ) : null}
       <div className="flex flex-col gap-2">
         {stage.entries.map((e) =>
           e.id === activeId ? (
@@ -140,11 +146,17 @@ export default function BoardPage() {
         const cleared = old.map((s) => {
           const found = s.entries.find((e) => e.id === input.entryId);
           if (found) moving = { ...(found as unknown as Card), status: s.targetState ?? (found as unknown as Card).status };
-          return { ...s, entries: s.entries.filter((e) => e.id !== input.entryId) };
+          return {
+            ...s,
+            entries: s.entries.filter((e) => e.id !== input.entryId),
+            total: found ? s.total - 1 : s.total,
+          };
         });
         if (!moving) return old;
         return cleared.map((s) =>
-          s.id === input.stageId ? { ...s, entries: [...s.entries, moving as unknown as (typeof s.entries)[number]] } : s,
+          s.id === input.stageId
+            ? { ...s, entries: [...s.entries, moving as unknown as (typeof s.entries)[number]], total: s.total + 1 }
+            : s,
         );
       });
       return { prev };
@@ -185,7 +197,7 @@ export default function BoardPage() {
       <div className="flex flex-col gap-3">
         <h1 className="font-display text-2xl font-extrabold">Редполитика (Kanban)</h1>
         <div className="rounded-sm border border-red-300 p-4 text-sm text-red-700 dark:text-red-400">
-          Не удалось загрузить этапы: {stagesQuery.error.message}
+          Не удалось загрузить этапы: {errorReason(stagesQuery.error)}
           <button
             type="button"
             onClick={() => stagesQuery.refetch()}
@@ -209,7 +221,7 @@ export default function BoardPage() {
       </div>
       {move.isError ? (
         <div className="rounded-sm border border-red-300 p-3 text-sm text-red-700 dark:text-red-400">
-          Не удалось переместить: {move.error.message}
+          Не удалось переместить: {errorReason(move.error)}
         </div>
       ) : null}
       {stages.length === 0 ? (
@@ -232,6 +244,8 @@ export default function BoardPage() {
                   name: s.name,
                   color: s.color,
                   entries: s.entries as unknown as Card[],
+                  total: s.total,
+                  truncated: s.truncated,
                 }}
                 activeId={activeId}
               />

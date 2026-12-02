@@ -23,6 +23,10 @@ export default function OgPreview({ title, description, image, url }: Props) {
     host = url;
   }
   const imageUrl = safeImageUrl(image);
+  // Пустое поле и отклонённый адрес — разные новости. «Нет og-изображения» для
+  // заполненной строки заставляет автора искать причину в загрузке файла, а не
+  // в адресе, который барьер вывода не пропустит.
+  const rejected = !imageUrl && (image ?? "").trim() !== "";
   return (
     <div className="flex flex-col gap-2">
       <div className="max-w-md overflow-hidden rounded-sm border border-ink-950/15 bg-paper-raised dark:border-white/15 dark:bg-white/5">
@@ -30,8 +34,15 @@ export default function OgPreview({ title, description, image, url }: Props) {
           // eslint-disable-next-line @next/next/no-img-element
           <img src={imageUrl} alt={title} className="h-44 w-full object-cover" />
         ) : (
-          <div className="flex h-24 w-full items-center justify-center bg-accent/10 text-sm text-stone-600 dark:text-stone-300">
-            Нет og-изображения
+          <div
+            // Живой регион нужен ровно для отказа: «нет изображения» — статичное
+            // пустое состояние, и анонсировать его при каждой отрисовке нельзя.
+            {...(rejected ? { role: "status" } : {})}
+            className="flex h-24 w-full items-center justify-center bg-accent/10 px-3 text-center text-sm text-stone-600 dark:text-stone-300"
+          >
+            {rejected
+              ? "Адрес отклонён: только http(s) без пробелов и обратных слэшей"
+              : "Нет og-изображения"}
           </div>
         )}
         <div className="p-4">

@@ -141,7 +141,8 @@ describe("publishDue (real SQLite + real echo webhook)", () => {
     await prisma.entryTag.create({ data: { entryId: id, tagId: tag.id } });
 
     const published = await publishDue(prisma, now);
-    expect(published).toEqual([id]);
+    expect(published.ids).toEqual([id]);
+    expect(published.remaining).toBe(0);
 
     const row = await prisma.entry.findUnique({ where: { id } });
     expect(row?.status).toBe("PUBLISHED");
@@ -191,7 +192,7 @@ describe("publishDue (real SQLite + real echo webhook)", () => {
       collectionId,
     });
 
-    expect(await publishDue(prisma, now)).toEqual([]);
+    expect(await publishDue(prisma, now)).toEqual({ ids: [], remaining: 0 });
     expect((await prisma.entry.findUnique({ where: { id } }))?.status).toBe("SCHEDULED");
     expect(await prisma.revision.count({ where: { entryId: id } })).toBe(0);
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -208,7 +209,7 @@ describe("publishDue (real SQLite + real echo webhook)", () => {
       collectionId,
     });
 
-    expect(await publishDue(prisma, now)).toEqual([]);
+    expect(await publishDue(prisma, now)).toEqual({ ids: [], remaining: 0 });
     expect((await prisma.entry.findUnique({ where: { id: noDate } }))?.status).toBe("SCHEDULED");
     expect(await prisma.revision.count({ where: { entryId: live } })).toBe(0);
   });
@@ -222,11 +223,11 @@ describe("publishDue (real SQLite + real echo webhook)", () => {
       collectionId,
     });
 
-    expect(await publishDue(prisma, now)).toEqual([id]);
+    expect((await publishDue(prisma, now)).ids).toEqual([id]);
     await drainWebhookDeliveries(prisma);
     await expect.poll(() => hits.length, { timeout: 5000 }).toBe(1);
 
-    expect(await publishDue(prisma, now)).toEqual([]);
+    expect((await publishDue(prisma, now)).ids).toEqual([]);
     expect(await prisma.revision.count({ where: { entryId: id } })).toBe(1);
     await drainWebhookDeliveries(prisma);
     expect(hits).toHaveLength(1);
@@ -242,12 +243,51 @@ describe("publishDue (real SQLite + real echo webhook)", () => {
     });
 
     const [a, b] = await Promise.all([publishDue(prisma, now), publishDue(prisma, now)]);
-    expect(a.length + b.length, "запись опубликована ровно одним прогоном").toBe(1);
+    expect(a.ids.length + b.ids.length, "запись опубликована ровно одним прогоном").toBe(1);
 
     expect(await prisma.revision.count({ where: { entryId: id } })).toBe(1);
     await drainWebhookDeliveries(prisma);
     await expect.poll(() => hits.length, { timeout: 5000 }).toBe(1);
     await drainWebhookDeliveries(prisma);
     expect(hits, "второй прогон не досылает").toHaveLength(1);
+  }, 30000);
+
+  it("пачка: тик публикует лимит, remaining честно считает очередь", async () => {
+    // Реальная SQLite проверяет семантику: лимит применяется в SQL, а
+    // remaining — это остаток после тика, а не размер бэклога до него.
+    // Потолок как число зафиксирован в tests/unit/publish-due-batch.test.ts.
+    await prisma.webhookEndpoint.deleteMany();
+    const now = new Date("2026-06-01T12:00:00.000Z");
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      ids.push(
+        await seedEntry({
+          status: "SCHEDULED",
+          // i=0 — самая старая: порядок выдачи должен быть по scheduledFor.
+          scheduledFor: new Date(now.getTime() - (5 - i) * 60_000),
+          authorId,
+          collectionId,
+        }),
+      );
+    }
+
+    const first = await publishDue(prisma, now, 2);
+    expect(first.ids).toEqual([ids[0], ids[1]]);
+    expect(first.remaining).toBe(3);
+
+    const second = await publishDue(prisma, now, 2);
+    expect(second.ids).toEqual([ids[2], ids[3]]);
+    expect(second.remaining).toBe(1);
+
+    const third = await publishDue(prisma, now, 2);
+    expect(third).toEqual({ ids: [ids[4]], remaining: 0 });
+
+    // Все пять опубликованы ровно по одной ревизии — batching не теряет
+    // инвариант «публикация = ревизия».
+    for (const id of ids) {
+      expect((await prisma.entry.findUnique({ where: { id } }))?.status).toBe("PUBLISHED");
+      expect(await prisma.revision.count({ where: { entryId: id } })).toBe(1);
+    }
+    expect(await publishDue(prisma, now, 2)).toEqual({ ids: [], remaining: 0 });
   }, 30000);
 });

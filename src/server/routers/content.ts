@@ -39,13 +39,31 @@ export const blockRouter = createTRPCRouter({
   upsertMany: editorProcedure
     .input(z.object({
       entryId: z.string(),
-      blocks: z.array(z.object({
-        id: z.string().optional(),
-        type: z.enum(["HERO", "FEATURES", "PRICING", "FAQ", "RICH_TEXT", "GALLERY", "CODE", "CTA"]),
-        order: z.number(),
-        isVisible: z.boolean().default(true),
-        propsJson: z.string().default("{}"),
-      })),
+      // Потолки обязательны: каждое сохранение блоков пишет snapshot со ВСЕМИ
+      // propsJson в новую Revision (строка ниже), то есть неограниченный блок
+      // размножается на каждое нажатие «сохранить». Бюджет взят как у
+      // entry.fieldsJson (200_000 в entry.update): блоки — единственное тело
+      // публикации, поэтому запихнуть весь текст в один propsJson должно быть
+      // можно, а вот суммарный размер снимка не имеет права быть больше
+      // разового снимка полей той же записи.
+      blocks: z
+        .array(z.object({
+          id: z.string().optional(),
+          type: z.enum(["HERO", "FEATURES", "PRICING", "FAQ", "RICH_TEXT", "GALLERY", "CODE", "CTA"]),
+          order: z.number().int().min(0).max(9_999),
+          isVisible: z.boolean().default(true),
+          propsJson: z.string().max(50_000).default("{}"),
+        }))
+        .max(60)
+        .superRefine((blocks, ctx) => {
+          const total = blocks.reduce((sum, b) => sum + b.propsJson.length, 0);
+          if (total > 200_000) {
+            ctx.addIssue({
+              code: "custom",
+              message: `Суммарный размер блоков ${total} превышает 200000 символов`,
+            });
+          }
+        }),
     }))
     .mutation(async ({ ctx, input }) => {
       // delete + createMany + чтение — одна транзакция: сбой посередине
@@ -108,10 +126,41 @@ export const blockRouter = createTRPCRouter({
   ),
 });
 
+// Доска и дашборд читают из записи шесть полей (board/page.tsx:28-34 плюс
+// publishedAt на dashboard/page.tsx:29), а `include: { entries: { include: { collection: true } } }`
+// тянул ещё fieldsJson (≤200k) и весь Collection со schemaJson (≤200k) —
+// на каждую карточку. Плюс строка без лимита: N записей = N×200k в одном
+// ответе. Проекция ниже отвечает только то, что рисуется, и ограничивает
+// колонку; `total` остаётся честным числом всех записей этапа.
+const BOARD_ENTRY_LIMIT = 500;
+
 export const workflowRouter = createTRPCRouter({
-  stages: protectedProcedure.query(({ ctx }) =>
-    ctx.prisma.workflowStage.findMany({ orderBy: { order: "asc" }, include: { entries: { include: { collection: true } } } }),
-  ),
+  stages: protectedProcedure.query(async ({ ctx }) => {
+    const stages = await ctx.prisma.workflowStage.findMany({
+      orderBy: { order: "asc" },
+      include: {
+        entries: {
+          orderBy: { updatedAt: "desc" },
+          take: BOARD_ENTRY_LIMIT + 1,
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            updatedAt: true,
+            publishedAt: true,
+            collection: { select: { name: true } },
+          },
+        },
+        _count: { select: { entries: true } },
+      },
+    });
+    return stages.map(({ entries, _count, ...stage }) => ({
+      ...stage,
+      entries: entries.slice(0, BOARD_ENTRY_LIMIT),
+      total: _count.entries,
+      truncated: _count.entries > BOARD_ENTRY_LIMIT,
+    }));
+  }),
   createStage: adminProcedure
     .input(z.object({ name: z.string().min(1).max(200), color: z.string().default("#b23a2b"), targetState: EntryStatus.default("DRAFT") }))
     .mutation(async ({ ctx, input }) => {
@@ -324,7 +373,7 @@ export const webhookRouter = createTRPCRouter({
       secret: z.string().min(1).max(500),
       events: z.string().max(500).default("entry.published,entry.updated")
       .refine((v) => v.split(",").map((s) => s.trim()).filter(Boolean).every((s) => KNOWN_WEBHOOK_EVENTS.includes(s as WebhookEvent)), {
-        message: "Unknown event. Allowed: entry.published, entry.updated",
+        message: `Unknown event. Allowed: ${KNOWN_WEBHOOK_EVENTS.join(", ")}`,
       }),
       isActive: z.boolean().default(true),
     }))
@@ -338,7 +387,7 @@ export const webhookRouter = createTRPCRouter({
       url: WebhookUrl.optional(),
       secret: z.string().min(1).max(500).optional(),
       events: z.string().max(500).optional().refine((v) => v === undefined || v.split(",").map((s) => s.trim()).filter(Boolean).every((s) => KNOWN_WEBHOOK_EVENTS.includes(s as WebhookEvent)), {
-      message: "Unknown event. Allowed: entry.published, entry.updated",
+      message: `Unknown event. Allowed: ${KNOWN_WEBHOOK_EVENTS.join(", ")}`,
     }),
     }))
     .mutation(({ ctx, input }) => {

@@ -3,6 +3,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { prisma } from "@/lib/prisma";
+import { safeExternalHref } from "@/lib/safe-link";
+import { safeImageUrl } from "@/lib/og-image";
+import { formatDateOnly } from "@/lib/datetime";
 import BlockRender from "@/components/blocks/BlockRender";
 import {
   parseCollectionSchema,
@@ -16,15 +19,19 @@ function PublicFieldValue({ field, value }: { field: CollectionField; value: unk
   if (value === undefined || value === null || value === "") return <>—</>;
   if (field.type === "checkbox") return <>{value === true ? "Да" : "Нет"}</>;
   if (field.type === "date" && typeof value === "string") {
-    const date = new Date(`${value}T00:00:00Z`);
-    if (!Number.isNaN(date.getTime())) {
-      return <>{new Intl.DateTimeFormat("ru-RU", { dateStyle: "long" }).format(date)}</>;
-    }
+    const text = formatDateOnly(value, "long");
+    if (text) return <>{text}</>;
   }
   if (field.type === "url" && typeof value === "string") {
+    const href = safeExternalHref(value);
+    if (!href) {
+      // Значение не проходит барьер (схема поля поменялась после записи) —
+      // печатаем текст: посетителю важно видеть данные, а не кликать схему.
+      return <span className="whitespace-pre-line">{value}</span>;
+    }
     return (
       <a
-        href={value}
+        href={href}
         rel="noreferrer noopener"
         className="underline decoration-accent/40 underline-offset-2 hover:text-accent-ink dark:hover:text-accent-soft"
         target="_blank"
@@ -79,12 +86,16 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const title = entry.seoTitle?.trim() || entry.title;
   const description =
     entry.seoDescription?.trim() || entry.excerpt?.trim() || `Публикация в коллекции «${entry.collection.name}»`;
-  const images = entry.ogImageUrl ? [{ url: entry.ogImageUrl }] : undefined;
+  // Значение могло быть записано до того, как вход его пропускал (схема коллекции
+  // и входы роутера меняются независимо от записей), поэтому вывод судит сам.
+  const ogImage = safeImageUrl(entry.ogImageUrl ?? undefined);
+  const canonical = safeExternalHref(entry.canonicalUrl ?? undefined);
+  const images = ogImage ? [{ url: ogImage }] : undefined;
 
   return {
     title,
     description,
-    alternates: entry.canonicalUrl ? { canonical: entry.canonicalUrl } : undefined,
+    alternates: canonical ? { canonical } : undefined,
     robots: entry.noIndex ? { index: false, follow: false } : undefined,
     openGraph: {
       type: "article",
@@ -115,7 +126,7 @@ export default async function PublicEntryPage({ params }: Props) {
   });
 
   return (
-    <div className="min-h-screen bg-paper text-ink-950 dark:bg-ink-950 dark:text-[#f2ede2]">
+    <div className="min-h-screen bg-paper text-ink-950 dark:bg-ink-950 dark:text-on-ink">
       <header className="border-b border-ink-950/10 bg-paper/85 backdrop-blur dark:border-white/10 dark:bg-ink-950/85">
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4 px-6 py-4">
           <Link href="/" className="inline-flex items-center gap-2">

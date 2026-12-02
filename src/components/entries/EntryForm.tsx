@@ -1,5 +1,6 @@
 "use client";
 
+import { errorReason } from "@/lib/trpc-error";
 import { useMemo, useState } from "react";
 import { z } from "zod";
 import { trpc } from "@/trpc/client";
@@ -334,7 +335,7 @@ export function EntryForm({
         onSaved?.(id);
       }
     } catch (e) {
-      setServerError(e instanceof Error ? e.message : "Не удалось сохранить запись");
+      setServerError(errorReason(e, "Не удалось сохранить запись"));
     }
   };
 

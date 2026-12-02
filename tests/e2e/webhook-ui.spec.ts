@@ -7,6 +7,11 @@ type Hit = { event: string; sign: string; body: string };
 
 // Сквозная доставка вебхука: UI -> echo-сервер на 127.0.0.1 -> проверка подписи HMAC.
 test("webhook e2e delivery with HMAC", async ({ page }) => {
+  const nativeDialogs: string[] = [];
+  page.on("dialog", (d) => {
+    nativeDialogs.push(d.type());
+    void d.dismiss();
+  });
   const ts = Date.now();
   const name = `E2E hook ${ts}`;
   const hits: Hit[] = [];
@@ -33,7 +38,7 @@ test("webhook e2e delivery with HMAC", async ({ page }) => {
 
   try {
     await page.goto("/settings");
-    await page.getByPlaceholder("Название", { exact: true }).fill(name);
+    await page.getByLabel("Название", { exact: true }).fill(name);
     await page.getByPlaceholder("https://…").fill(`http://127.0.0.1:${port}/hook`);
     await page.getByPlaceholder("secret").fill(`s3cr3t-${ts}`);
     await page.getByRole("button", { name: "Добавить" }).click();
@@ -57,9 +62,16 @@ test("webhook e2e delivery with HMAC", async ({ page }) => {
     const expected = `sha256=${createHmac("sha256", `s3cr3t-${ts}`).update(hits[0].body).digest("hex")}`;
     expect(hits[0].sign).toBe(expected);
 
-    page.once("dialog", (d) => void d.accept());
+    // Удаление — только через ConfirmDialog; до подтверждения строка на месте.
+    const dialog = page.getByRole("dialog");
     await row.getByRole("button", { name: "Удалить" }).click();
-    await expect(page.getByText(name)).toBeHidden({ timeout: 10000 });
+    await expect(dialog.getByText(/будет удалён вместе с очередью/)).toBeVisible();
+    await expect(row).toBeVisible();
+    await dialog.getByRole("button", { name: "Удалить вебхук" }).click();
+    // Строка списка обязана исчезнуть. По голому имени — нельзя: то же имя
+    // печатается и в тексте подтверждения, и матчер резолвится в два узла.
+    await expect(row).toBeHidden({ timeout: 10000 });
+    expect(nativeDialogs, "нативных confirm() в потоке быть не должно").toEqual([]);
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
