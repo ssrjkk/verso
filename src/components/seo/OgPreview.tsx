@@ -31,7 +31,7 @@ export default function OgPreview({ title, description, image, url }: Props) {
     <div className="flex flex-col gap-2">
       <div className="max-w-md overflow-hidden rounded-sm border border-ink-950/15 bg-paper-raised dark:border-white/15 dark:bg-white/5">
         {imageUrl ? (
-          // eslint-disable-next-line @next/next/no-img-element
+          // eslint-disable-next-line @next/next/no-img-element -- og-изображение приходит произвольным URL из CMS; next/image требует заранее известных доменов.
           <img src={imageUrl} alt={title} className="h-44 w-full object-cover" />
         ) : (
           <div

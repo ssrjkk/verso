@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 // Управляемый мок tRPC-клиента для компонентных тестов.
 // Позволяет задать данные запросов/мутаций и шпионить за utils.invalidate().
 import { vi, type Mock } from "vitest";
@@ -17,11 +16,22 @@ type MutationConfig = {
   isError?: boolean;
 };
 
+type MutationCallbacks = {
+  onSuccess?: (data: unknown, variables: unknown, context: unknown) => void;
+  onError?: (error: Error, variables: unknown, context: unknown) => void;
+};
+
+// Прокси-узел tRPC: вызываемый и одновременно индексируемый по любому имени.
+type TrpcMock = {
+  (...args: unknown[]): unknown;
+  readonly [key: string]: TrpcMock;
+};
+
 const queryConfigs = new Map<string, QueryConfig>();
 const lastQueryArgs = new Map<string, unknown[]>();
 const queryRefetches = new Map<string, Mock>();
 const mutationConfigs = new Map<string, MutationConfig>();
-const mutationOptions = new Map<string, any>();
+const mutationOptions = new Map<string, MutationCallbacks | undefined>();
 const mutationFns = new Map<string, { mutate: Mock; mutateAsync: Mock; reset: Mock }>();
 const utilsMocks = new Map<string, Mock>();
 
@@ -66,10 +76,10 @@ export function utilsMock(path: string): Mock {
 function getMutationFns(path: string) {
   let fn = mutationFns.get(path);
   if (!fn) {
-    const mutate = vi.fn((input: unknown, callOptions?: any) =>
+    const mutate = vi.fn((input: unknown, callOptions?: MutationCallbacks) =>
       runMutation(path, input, callOptions),
     );
-    const mutateAsync = vi.fn((input: unknown, callOptions?: any) =>
+    const mutateAsync = vi.fn((input: unknown, callOptions?: MutationCallbacks) =>
       runMutation(path, input, callOptions, true),
     );
     fn = { mutate, mutateAsync, reset: vi.fn() };
@@ -78,7 +88,7 @@ function getMutationFns(path: string) {
   return fn;
 }
 
-function runMutation(path: string, input: unknown, callOptions?: any, asyncMode = false) {
+function runMutation(path: string, input: unknown, callOptions?: MutationCallbacks, asyncMode = false) {
   const config = mutationConfigs.get(path) ?? {};
   const options = mutationOptions.get(path);
   if (config.error) {
@@ -118,7 +128,7 @@ function queryHook(path: string) {
 }
 
 function mutationHook(path: string) {
-  return (options?: unknown) => {
+  return (options?: MutationCallbacks) => {
     mutationOptions.set(path, options);
     return {
       ...getMutationFns(path),
@@ -138,7 +148,7 @@ function mutationHook(path: string) {
   };
 }
 
-function utilsProxy(path = ""): any {
+function utilsProxy(path = ""): TrpcMock {
   return new Proxy(function utilsStub() {}, {
     get(_target, prop) {
       if (prop === "then") return undefined;
@@ -148,10 +158,10 @@ function utilsProxy(path = ""): any {
     apply(_target, _thisArg, args: unknown[]) {
       return utilsMock(path)(...args);
     },
-  });
+  }) as unknown as TrpcMock;
 }
 
-function group(path: string): any {
+function group(path: string): TrpcMock {
   return new Proxy(function trpcGroup() {}, {
     get(_target, prop) {
       if (typeof prop !== "string") return undefined;
@@ -160,10 +170,10 @@ function group(path: string): any {
       if (prop === "useUtils") return () => utilsProxy();
       return group(path ? `${path}.${prop}` : prop);
     },
-  });
+  }) as unknown as TrpcMock;
 }
 
-export const trpc = group("");
+export const trpc: TrpcMock = group("");
 
 export function resetTrpcMock(): void {
   queryConfigs.clear();

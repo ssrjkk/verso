@@ -327,11 +327,11 @@ job падает до запуска тестов (наблюдалось два
 преимущественно за e2e (83 сценария: рендер, 404, axe, скриншоты,
 клавиатура), поэтому общий процент ниже серверного слоя.
 
-TypeScript 7 не предоставляет API для typescript-eslint. Использован
-официальный side-by-side рецепт из анонса TS 7: `typescript` — npm-алиас
-на `@typescript/typescript6` (API для ESLint/Next), `@typescript/native` —
-алиас на `typescript@7`, который даёт быстрый `tsc`. `npm run typecheck`
-по-прежнему идёт через TS 7 (`npx tsc --version` → 7.0.2).
+TypeScript 7 не предоставляет API для typescript-eslint, поэтому проект
+собирается официальным `typescript@^6` — его API поддерживают ESLint,
+Next 16 и Prisma. Нестандартные npm-алиасы (`@typescript/typescript6`,
+`@typescript/native`) убраны: `npm run typecheck` идёт через обычный `tsc`
+из `typescript` (`npx tsc --version` → 6.0.3).
 
 **Почему.** До этого в проекте не было линтера, а `next build` в Next 16
 больше не запускает ESLint автоматически: ошибки React hooks/Next правил
@@ -340,11 +340,11 @@ TypeScript 7 не предоставляет API для typescript-eslint. Ис�
 
 **Цена.** ESLint и typescript-eslint добавляют dev-зависимости и ~10 с к
 прогону. Порог покрытия может потребовать теста при добавлении крупного
-непокрытого модуля — это осознанно. Алиас `typescript` на TS 6 нужен
-только инструментам; сборка/типы используют TS 7. Для устранения
-moderate-уязвимости `minimatch@10` (DoS через globparts) добавлен точечный
-npm-override `@typescript-eslint/typescript-estree → minimatch@^11.0.8`;
-`npm audit` снова даёт 0 уязвимостей.
+непокрытого модуля — это осознанно. Для устранения moderate-уязвимости
+`minimatch@10` (DoS через globparts) добавлен точечный npm-override
+`@typescript-eslint/typescript-estree → minimatch@^11.0.8`. Критическая
+уязвимость `cross-spawn` (command injection) закрыта обновлением
+7.0.6 → 7.1.2 через `npm audit fix`; `npm audit` даёт 0 уязвимостей.
 
 ### 16. P0/P1: демо-доступы, секрет и инварианты записи
 

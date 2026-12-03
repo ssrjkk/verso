@@ -236,7 +236,7 @@ export default function MediaPage() {
           : filtered.map((m) => (
           <div key={m.id} className="rounded-sm border p-3 text-sm">
             {m.mimeType.startsWith("image/") ? (
-              // eslint-disable-next-line @next/next/no-img-element
+              // eslint-disable-next-line @next/next/no-img-element -- медиатека хранит произвольные URL загрузок; next/image требует заранее известных доменов.
               <img src={m.url} alt={m.altText || m.filename} className="mb-2 h-32 w-full rounded-sm object-cover" loading="lazy" />
             ) : (
               <div className="mb-2 flex h-32 items-center justify-center rounded-sm bg-ink-950/5 text-xs opacity-60">
