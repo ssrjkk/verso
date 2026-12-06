@@ -28,3 +28,15 @@ test("upload without session -> 403", async ({ request }) => {
   });
   expect(r.status()).toBe(403);
 });
+
+test("security headers -> базовый контракт", async ({ request }) => {
+  const r = await request.get("/");
+  expect(r.status()).toBe(200);
+
+  const headers = r.headers();
+  expect(headers["x-content-type-options"]).toBe("nosniff");
+  expect(headers["referrer-policy"]).toBe("strict-origin-when-cross-origin");
+  expect(headers["x-frame-options"]).toBe("SAMEORIGIN");
+  expect(headers["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
+  expect(headers["x-powered-by"]).toBeUndefined();
+});

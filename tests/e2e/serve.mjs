@@ -65,7 +65,26 @@ run("npx", ["prisma", "migrate", "deploy"]);
 run("npx", ["tsx", "prisma/seed.ts"]);
 
 const server = spawn("npx", ["next", "start", "-p", "3100"], { stdio: "inherit", shell: true });
-const kill = () => server.kill();
+let stopping = false;
+const kill = () => {
+  stopping = true;
+  // shell:true на Windows создаёт cmd.exe, поэтому server.kill() оставил бы
+  // дочерний next start жить на порту 3100 и ломал следующий прогон.
+  if (process.platform === "win32" && server.pid) {
+    spawnSync("taskkill", ["/pid", String(server.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    server.kill();
+  }
+};
 process.on("SIGTERM", kill);
 process.on("SIGINT", kill);
+// Иначе упавший next start оставляет wrapper висеть до 420-секундного
+// webServer timeout Playwright и прячет настоящую ошибку запуска.
+server.on("error", (error) => {
+  console.error("[webServer] failed to start next:", error);
+  process.exit(1);
+});
+server.on("exit", (code) => {
+  process.exit(stopping ? 0 : (code ?? 1));
+});
 await new Promise(() => {});

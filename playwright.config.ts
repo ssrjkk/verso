@@ -2,11 +2,21 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  use: { baseURL: "http://localhost:3100" },
+  // Случайно закоммиченный .only не должен молча выключать остальные тесты.
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: [["list"], ["html", { open: "never" }]],
+  use: {
+    baseURL: "http://localhost:3100",
+    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+  },
   webServer: {
     command: "node tests/e2e/serve.mjs",
     port: 3100,
-    reuseExistingServer: !process.env.CI,
+    // e2e.db пересоздаётся только при старте serve.mjs: переиспользованный
+    // локальный сервер оставил бы данные прошлого прогона.
+    reuseExistingServer: false,
     timeout: 420 * 1000,
     env: {
       DATABASE_URL: "file:./prisma/e2e.db",

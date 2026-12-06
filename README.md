@@ -30,7 +30,7 @@ delivery. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 ## Quick start
 
-Node.js 20.9 or newer is required.
+Node.js 22.12+ or 24 LTS is required.
 
 ```bash
 cp .env.example .env
@@ -49,7 +49,8 @@ Production requires a real auth secret; test-only switches are documented in
 ```bash
 npm test
 npm run lint
-npx tsc --noEmit
+npm run typecheck
+npm run audit
 npm run build
 npm run test:e2e
 ```
@@ -84,7 +85,7 @@ API keys belong in headers, never query strings. Cron routes require
 
 ## Stack
 
-Next.js 16, React 19, TypeScript, Tailwind CSS v4, tRPC, Prisma, SQLite, Better Auth,
+Next.js 16, React 19, TypeScript 6, Tailwind CSS v4, tRPC, Prisma, SQLite, Better Auth,
 dnd-kit, Zod, Vitest, Playwright and axe.
 
 ## Security

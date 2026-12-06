@@ -255,33 +255,33 @@ PNG/JPEG/GIF/WEBP/PDF/MP4 + AVIF/WEBM проверяются по magic bytes р
 
 ### 12. P4: чистая установка обязана работать с первого раза
 
-**Решение.** `better-sqlite3` зафиксирован на `^12.11.1` (единственная
-дедуплицированная копия; nested-дубль от адаптера исчез).
-v13 поставляет bundled prebuilds с `gypfile:false`, но npm всё равно
-синтезирует `node-gyp rebuild` при наличии `binding.gyp` и падает на машинах
-без VS Build Tools — чистый клон на Windows не ставился вообще. У v12
-`prebuild-install || node-gyp rebuild` скачивает готовый бинарник
-(проверено: exit 0). Версия совпадает с той, что резолвит себе
-`@prisma/adapter-better-sqlite3@7.10.1`, сырой импорт (`new Database`)
-используется только в одном e2e-сидтесте и с v12 совместим.
-Плюс хуки `predb:seed`/`predev` → `prisma generate`: README-поток
-`db:push → db:seed` падал на чистой копии (`Cannot find module
-.prisma/client/default`). CI (`ci.yml`) выполняет ровно ворота
-`test:all` (typecheck + vitest + build + e2e) после `npm ci` и установки
-Chromium.
+**Решение.** `better-sqlite3` зафиксирован на `^12.11.1` — это та же
+мажорная ветка, которую требует `@prisma/adapter-better-sqlite3@7.10.1`
+(`^12.6.0`), поэтому в дереве остаётся одна дедуплицированная нативная
+копия. Чистая установка проверена на Windows с Node 22 и 24:
+`prebuild-install` скачивает готовый бинарник, VS Build Tools не нужны.
+v13.2.0 теперь поставляет N-API prebuilds с `gypfile:false` и тоже
+ставится без компилятора, но адаптер Prisma пока объявляет `^12`, поэтому
+v13 в корне создал бы вторую нативную копию. Переход на v13 — только
+вместе с обновлением адаптера. Сырой импорт (`new Database`) используется
+в двух тестах (`tests/e2e/seed-idempotent.spec.ts` и
+`tests/integration/forms-intake.test.ts`) и с v12 совместим.
+Плюс хуки `predb:seed`/`predev`/`pretest:coverage` → `prisma generate`:
+README-поток `db:push → db:seed` падал на чистой копии (`Cannot find
+module .prisma/client/default`). CI (`ci.yml`) выполняет `npm ci`,
+`npm run audit`, миграции, `db:migrate:check` и `test:all`
+(lint + typecheck + coverage + build + e2e); отдельный `windows-install`
+job проверяет чистую установку на Node 22/24.
 
 **Почему.** P4 требует зелёный `test:all` на голом клоне; зависимость,
 требующая компилятор C++ на машине разработчика, — скрытый стопор.
 Дефект всплыл только на чистой копии (в рабочем дереве node_modules был
 собран раньше).
 
-**Цена.** Остаёмся на v12 вместо v13 (N-API, разницы в используемых API нет);
-`npm ci` тянет prebuild через сеть (как и любой пакет).
-
-Dependabot повторно предложил v13 (`2a331c4`); при проверке установки
-на Windows `npm install` снова упал на `node-gyp rebuild` без VS Build Tools,
-поэтому версия возвращена к `^12.11.1`. ADR остаётся в силе: обновление
-до v13 допустимо только вместе с решением проблемы prebuild на Windows.
+**Цена.** Остаёмся на v12, пока адаптер Prisma не разрешит v13;
+`npm ci` тянет prebuild через сеть (как и любой пакет). Node 26 не
+заявлен: для него нужен prebuild v12, которого нет; поддерживаются
+Node 22.12+ и 24 LTS.
 
 ### 13. Публичные страницы соответствуют sitemap
 
@@ -322,16 +322,20 @@ job падает до запуска тестов (наблюдалось два
 `eslint-config-next/core-web-vitals` + `eslint-config-next/typescript`.
 `npm run lint` включён первым шагом `test:all`, поэтому CI проверяет его
 до типов и тестов. Покрытие (`@vitest/coverage-v8`, `npm run test:coverage`)
-тоже включено в `test:all`; отчёт считает весь `src`, пороги —
-45% statements/lines, 42% branches, 32% functions. UI-страницы остаются
-преимущественно за e2e (83 сценария: рендер, 404, axe, скриншоты,
-клавиатура), поэтому общий процент ниже серверного слоя.
+тоже включено в `test:all`; отчёт считает серверный слой (`src/lib`,
+`src/server`, `src/app/api/**/route.ts`, `src/proxy.ts`), пороги —
+85% statements/lines/functions, 80% branches. UI-страницы и компоненты
+остаются за e2e (98 сценариев: рендер, 404, axe, скриншоты, клавиатура),
+поэтому покрытие намеренно не размывается презентационными файлами.
 
 TypeScript 7 не предоставляет API для typescript-eslint, поэтому проект
 собирается официальным `typescript@^6` — его API поддерживают ESLint,
 Next 16 и Prisma. Нестандартные npm-алиасы (`@typescript/typescript6`,
 `@typescript/native`) убраны: `npm run typecheck` идёт через обычный `tsc`
-из `typescript` (`npx tsc --version` → 6.0.3).
+из `typescript` (`npx tsc --version` → 6.0.3). Единственное упоминание
+`@typescript/native` в `package-lock.json` — optional peer-декларация
+самого `@typescript-eslint/typescript-estree`, а не установленный пакет:
+`npm ls @typescript/native` пуст.
 
 **Почему.** До этого в проекте не было линтера, а `next build` в Next 16
 больше не запускает ESLint автоматически: ошибки React hooks/Next правил
@@ -516,7 +520,7 @@ WAL, явный `foreign_keys=ON` гарантирует каскады неза
   хранится в БД, поэтому переживает рестарт. Backoff экспоненциальный:
   `WEBHOOK_BASE_BACKOFF_MS × 2^(attempts-1)` (по умолчанию 60 с), но не
   больше 6 часов. После `WEBHOOK_MAX_ATTEMPTS` (8) доставка становится
-  `FAILED`. Настраиваются также `WEBHOOK_LEASE_MS` (10 минут) и
+  `FAILED`. Настраиваются также `WEBHOOK_LEASE_MS` (15 минут) и
   `WEBHOOK_DRAIN_BATCH` (50).
 - Если endpoint выключили после постановки события, доставка помечается
   `FAILED` с причиной `Endpoint disabled`, а не повторяется бесконечно:
@@ -1309,7 +1313,7 @@ lease 900 с; ровно это равенство проверяет отдел
 соединение (счётчики открытий/закрытий принадлежат проверяемому серверу и сходятся к 1/1 — иначе это утечка fd), обычная
 доставка и полная цепочка `MAX_REDIRECTS = 3` редиректов проходят под дефолтным потолком, и
 ёмкостной тест с анти-вакуумом (`worstDrainMs > 0`, `batch ≥ 10` — иначе «0 ≤ 0» прошло бы
-при обнулении констант). Полный прогон этого дерева: 86 файлов / 1044 теста, все зелёные.
+при обнулении констант). Полный прогон этого дерева на момент правки: 86 файлов / 1044 теста, все зелёные.
 
 **Чему контроль научил впервые.** Два предела — не одно и то же: пока измерялся только
 `timeoutMs`, тест на «вечный» endpoint оставался бы зелёным бесконечно долго. Негативный контроль

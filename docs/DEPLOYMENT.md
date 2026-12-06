@@ -54,7 +54,7 @@ SMB) для SQLite не подходят — WAL требует корректн
 | `WEBHOOK_DRAIN_TICK_MS` | Тик доставки outbox. По умолчанию `60000`; `0` выключает тик (нужен `/api/cron/webhooks`) |
 | `WEBHOOK_MAX_ATTEMPTS` | Сколько HTTP-попыток до `FAILED`. По умолчанию `8` |
 | `WEBHOOK_BASE_BACKOFF_MS` | База экспоненциального backoff. По умолчанию `60000`; потолок — 6 часов |
-| `WEBHOOK_LEASE_MS` | Lease для `DELIVERING`, после которого зависшая доставка снова доступна. По умолчанию `600000` |
+| `WEBHOOK_LEASE_MS` | Lease для `DELIVERING`, после которого зависшая доставка снова доступна. По умолчанию `900000` |
 | `WEBHOOK_DRAIN_BATCH` | Сколько доставок разбирать за один drain. По умолчанию `50` |
 | `WEBHOOK_RETENTION_DAYS` | Сколько дней хранить терминальные доставки. По умолчанию `30`; `0` — бессрочно |
 | `AUTH_RATELIMIT=off` | **Только throwaway/e2e.** В production не ставить |
