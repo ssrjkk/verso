@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
 import { slugify } from "@/lib/slug";
 import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { ENTRY_SLUG_MAX, ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/client-ip";
 import {
@@ -13,8 +14,8 @@ import {
 } from "@/lib/collection-schema";
 
 const CreateBody = z.object({
-  title: z.string().trim().min(1).max(300),
-  slug: z.string().max(150).optional(),
+  title: z.string().trim().min(1).max(ENTRY_TITLE_MAX),
+  slug: z.string().max(ENTRY_SLUG_MAX).optional(),
   excerpt: z.string().max(5000).optional(),
   fieldsJson: z.string().max(200_000).optional(),
 });
