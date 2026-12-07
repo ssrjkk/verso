@@ -92,8 +92,20 @@ export function validateWebhookUrl(raw: string): { ok: true; url: URL } | { ok: 
 
 type ResolvedTarget = { address: string; family: 4 | 6 };
 
+/**
+ * `new URL("http://[::1]:8080/x").hostname` — это `[::1]` со скобками, а
+ * `net.isIP("[::1]")` возвращает 0. Без нормализации IPv6-эндпоинт уходил в
+ * DNS-резолв и падал с ENOTFOUND, а приватный v6-адрес блокировался
+ * сообщение про DNS вместо policy-сообщения.
+ */
+export function normalizeIpLiteral(hostname: string): string {
+  const trimmed = hostname.trim();
+  return trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+}
+
 /** Резолв + выбор только публичного адреса. */
-export async function resolveTarget(hostname: string, allowPrivateAddresses = allowPrivate()): Promise<ResolvedTarget> {
+export async function resolveTarget(rawHostname: string, allowPrivateAddresses = allowPrivate()): Promise<ResolvedTarget> {
+  const hostname = normalizeIpLiteral(rawHostname);
   const numeric = numericIpv4(hostname);
   if (numeric) {
     if (!allowPrivateAddresses && isPrivateIp(numeric)) {
@@ -170,9 +182,12 @@ export async function sendWebhook(
               cb: (err: NodeJS.ErrnoException | null, address: string, family: number) => void,
             ) => cb(null, target.address, target.family),
           };
+          // SNI только для имён: IP-литерал (особенно в скобках) в servername
+          // ломает handshake — сертификат на IP проверяется по SAN, не по SNI.
+          const sni = net.isIP(normalizeIpLiteral(pageUrl.hostname)) ? undefined : pageUrl.hostname;
           const req =
             pageUrl.protocol === "https:"
-              ? https.request(pageUrl, { ...options, servername: pageUrl.hostname }, onResponse)
+              ? https.request(pageUrl, { ...options, servername: sni }, onResponse)
               : http.request(pageUrl, options, onResponse);
           active.req = req;
           req.on("timeout", () => req.destroy(new Error(`Таймаут вебхука (${timeoutMs} мс)`)));

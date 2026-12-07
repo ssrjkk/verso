@@ -103,6 +103,23 @@ describe("SSRF-защита резолва", () => {
     const target = await resolveTarget("127.0.0.1");
     expect(target.address).toBe("127.0.0.1");
   });
+
+  // `new URL("http://[::1]:8080/x").hostname` отдаёт адрес ВМЕСТЕ со скобками, а
+  // `net.isIP("[::1]")` — 0. Без нормализации IPv6-эндпоинт уходил в DNS-резолв
+  // и падал с ENOTFOUND: эндпоинты на IPv6 были нерабочими, а приватный v6
+  // адрес блокировался сообщением про DNS, а не про policy.
+  it("IPv6-литерал из URL (в скобках) резолвится в family 6", async () => {
+    process.env.WEBHOOK_ALLOW_PRIVATE = "1";
+    const target = await resolveTarget("[::1]");
+    expect(target).toEqual({ address: "::1", family: 6 });
+    const global = await resolveTarget("[2001:4860:4860::8888]");
+    expect(global).toEqual({ address: "2001:4860:4860::8888", family: 6 });
+  });
+
+  it("IPv6-литерал в скобках блокируется как приватный, а не через DNS", async () => {
+    await expect(resolveTarget("[::1]")).rejects.toThrow(/Заблокирован приватный адрес/);
+    await expect(resolveTarget("[::ffff:127.0.0.1]")).rejects.toThrow(/Заблокирован приватный адрес/);
+  });
 });
 
 describe("доставка", () => {
