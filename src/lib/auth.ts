@@ -2,6 +2,7 @@ import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { prisma } from "./prisma";
 import { applySignupRolePolicy } from "./first-admin";
+import { assertSignupAllowed } from "./signup-policy";
 
 // Fail fast: запуск в проде с дефолтным/демо/коротким секретом = скомпрометированные сессии.
 // NEXT_PHASE исключает фазу сборки (там секреты не нужны, только статический анализ роутов).
@@ -44,6 +45,12 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
+        // Выключатель подписки: ALLOW_SIGNUP=false блокирует создание
+        // пользователей, пока в системе есть админ. Проверка в before — до
+        // записи, поэтому отклонённая попытка не оставляет строку в БД.
+        before: async () => {
+          await assertSignupAllowed(prisma);
+        },
         // Bootstrap пустой инсталляции: первый зарегистрированный
         // пользователь становится ADMIN. Дальнейшие signup — VIEWER.
         after: async (user) => {

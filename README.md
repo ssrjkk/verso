@@ -91,6 +91,9 @@ dnd-kit, Zod, Vitest, Playwright and axe.
 ## Security
 
 - Server-side authorization guards and scoped API keys.
+- Public sign-up can be closed with `ALLOW_SIGNUP=false` (rejected before the
+  user row is written); bootstrapping the first admin on an empty database
+  stays possible with the flag off.
 - DNS and IP checks for webhook destinations, including redirects.
 - Controlled upload paths, MIME checks and size limits.
 - Output-side URL barriers, four of them: `safeImageUrl` for OG images,
