@@ -404,9 +404,10 @@ describe("collection importCsv", () => {
   });
 
   it("slug из длинного заголовка остаётся в потолке entry", async () => {
-    // Проверять длину slug в импорте нечем и не нужно: slugify режет до 120
-    // символов (src/lib/slug.ts:17). Тест держит именно эту границу — если срез
-    // уйдёт, импорт начнёт плодить slug длиннее ENTRY_SLUG_MAX.
+    // Проверять длину slug в импорте нечем и не нужно: slugify режет значение
+    // до 120 символов (src/lib/slug.ts:17), а это ниже потолка из
+    // src/lib/entry-limits.ts:7. Тест держит саму границу среза: если `slice`
+    // уйдёт, импорт начнёт плодить slug длиннее позволенного.
     const title = "word ".repeat(40).trim();
     const out = await caller("MANAGER", db).collection.importCsv({
       collectionId: "c1",

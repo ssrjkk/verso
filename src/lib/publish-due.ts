@@ -45,7 +45,7 @@ export async function publishDue(
     const ids: string[] = [];
     for (const e of due) {
       // Первая публикация ставит now, повторная сохраняет исходную дату — тот же
-      // инвариант, что в entry.ts:277 и :339 (`publishedAt ?? new Date()`).
+      // инвариант, что entry.ts:281 и entry.ts:343 (`publishedAt ?? new Date()`).
       const publishedAt = e.publishedAt ?? now;
       const flipped = await tx.entry.updateMany({
         where: { id: e.id, status: "SCHEDULED", scheduledFor: { lte: now } },
