@@ -14,8 +14,9 @@ function baseUrl(): string {
 
 /**
  * Публичные URL (опубликованные и индексируемые записи). Единый источник для
- * sitemap-маршрутов. `noIndex` фильтруется здесь же, где page.tsx:99 отдаёт
- * `robots: { index: false }`, — иначе sitemap противоречит own robots-тегу.
+ * sitemap-маршрутов. `noIndex` фильтруется здесь же, где
+ * src/app/p/[collection]/[slug]/page.tsx:99 отдаёт `robots: { index: false }`,
+ * — иначе sitemap противоречит own robots-тегу.
  */
 export async function getSitemapEntries(): Promise<SitemapEntry[]> {
   const base = baseUrl();
