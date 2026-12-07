@@ -44,9 +44,12 @@ export async function publishDue(
     });
     const ids: string[] = [];
     for (const e of due) {
+      // Первая публикация ставит now, повторная сохраняет исходную дату — тот же
+      // инвариант, что в entry.ts:277 и :339 (`publishedAt ?? new Date()`).
+      const publishedAt = e.publishedAt ?? now;
       const flipped = await tx.entry.updateMany({
         where: { id: e.id, status: "SCHEDULED", scheduledFor: { lte: now } },
-        data: { status: "PUBLISHED", publishedAt: now },
+        data: { status: "PUBLISHED", publishedAt },
       });
       if (flipped.count !== 1) continue;
       const count = await tx.revision.count({ where: { entryId: e.id } });
@@ -56,7 +59,7 @@ export async function publishDue(
           entryId: e.id,
           version: count + 1,
           snapshotJson: buildEntrySnapshot(
-            { ...e, status: "PUBLISHED", publishedAt: now },
+            { ...e, status: "PUBLISHED", publishedAt },
             e.blocks,
             tagNames,
           ),
@@ -79,7 +82,7 @@ export async function publishDue(
       await enqueueWebhooks(tx, "entry.published", {
         ...e,
         status: "PUBLISHED",
-        publishedAt: now,
+        publishedAt,
       });
       ids.push(e.id);
     }

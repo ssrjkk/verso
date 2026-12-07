@@ -66,11 +66,15 @@ describe("getSitemapEntries", () => {
     expect(entry.lastModified).toBe(updatedAt);
   });
 
-  it("запрашивает только PUBLISHED-записи", async () => {
+  // `noIndex` ставится чекбоксом в редакторе и попадает в <meta name="robots">
+  // (src/app/p/[collection]/[slug]/page.tsx:99). Sitemap без того же фильтра
+  // противоречит own robots: поисковик получает адрес, который сам же
+  // проиндексировать нельзя.
+  it("запрашивает только PUBLISHED и индексируемые записи", async () => {
     await getSitemapEntries();
 
     expect(db.entryFindMany).toHaveBeenCalledWith({
-      where: { status: "PUBLISHED" },
+      where: { status: "PUBLISHED", noIndex: false },
       select: {
         slug: true,
         updatedAt: true,
