@@ -53,9 +53,19 @@ const params = { params: Promise.resolve({ id: "zayavka" }) };
 
 const GOOD = JSON.stringify({ fields: { name: "Аня", email: "anya@t.dev" } });
 
+// Контракт строки ключа, а не импорт из route: иначе тест молча подстрахуется
+// под любое новое имя ведра.
+const GLOBAL_KEY = "form:global";
+let keys: string[] = [];
+const addressKeys = () => keys.filter((k) => k !== GLOBAL_KEY);
+
 beforeEach(() => {
   vi.clearAllMocks();
-  limiter.checkRateLimit.mockReturnValue({ ok: true });
+  keys = [];
+  limiter.checkRateLimit.mockImplementation((key: string) => {
+    keys.push(key);
+    return { ok: true };
+  });
   db.form.findFirst.mockResolvedValue(formRow());
   db.submission.create.mockResolvedValue({ id: "sub_1" });
   db.$transaction.mockImplementation(async (fn: (tx: unknown) => unknown) =>
@@ -86,17 +96,19 @@ describe("POST /api/public/forms/[id]", () => {
   });
 
   it("превышение лимита → 429 до обращения к БД", async () => {
-    limiter.checkRateLimit.mockReturnValue({ ok: false, retryAfterMs: 30_000 });
+    limiter.checkRateLimit.mockImplementation((key: string) => {
+      keys.push(key);
+      return key === GLOBAL_KEY ? { ok: true } : { ok: false, retryAfterMs: 30_000 };
+    });
     const res = await POST(postReq(GOOD), params);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("30");
     expect(db.form.findFirst).not.toHaveBeenCalled();
-    // Ключ — адрес, без строки из URL (AUDIT.md, D20).
-    expect(limiter.checkRateLimit.mock.calls[0][0]).toBe("form:unknown");
+    // Ключ адресного ведра — только адрес, без строки из URL (AUDIT.md, D20).
+    expect(addressKeys()).toEqual(["form:unknown"]);
   });
 
   it("ведро зависит от адреса, а не от написания пути", async () => {
-    const keys: string[] = [];
     limiter.checkRateLimit.mockImplementation((key: string) => {
       keys.push(key);
       return { ok: true };
@@ -104,7 +116,63 @@ describe("POST /api/public/forms/[id]", () => {
     await POST(postReq(GOOD), params);
     await POST(postReq(GOOD), { params: Promise.resolve({ id: "frm_1" }) });
     await POST(postReq(GOOD, { "x-forwarded-for": "203.0.113.9" }), params);
-    expect(keys).toEqual(["form:unknown", "form:unknown", "form:203.0.113.9"]);
+    expect(addressKeys()).toEqual(["form:unknown", "form:unknown", "form:203.0.113.9"]);
+  });
+
+  // TRUSTED_PROXY_HOPS=1 — контракт рекомендуемой топологии (Caddy/Nginx → app).
+  // Без прокси перед приложением последний элемент XFF присылает сам клиент,
+  // то есть ведро `form:<ip>` становится бесконечным. Второй потолок не зависит
+  // от заголовков вообще, поэтому флуд с подставных адресов всё равно упирается
+  // в общий budget и в 429.
+  it("общее ведро не зависит от адреса", async () => {
+    limiter.checkRateLimit.mockImplementation((key: string) => {
+      keys.push(key);
+      return { ok: true };
+    });
+    await POST(postReq(GOOD, { "x-forwarded-for": "1.1.1.1" }), params);
+    await POST(postReq(GOOD, { "x-forwarded-for": "2.2.2.2" }), params);
+    expect(keys.filter((k) => k === GLOBAL_KEY)).toHaveLength(2);
+    expect(keys).toEqual([GLOBAL_KEY, "form:1.1.1.1", GLOBAL_KEY, "form:2.2.2.2"]);
+  });
+
+  it("общий потолок → 429 до чтения тела и до поиска формы", async () => {
+    limiter.checkRateLimit.mockImplementation((key: string) =>
+      key === GLOBAL_KEY ? { ok: false, retryAfterMs: 5_000 } : { ok: true },
+    );
+    const res = await POST(postReq(GOOD), params);
+    expect(res.status).toBe(429);
+    expect(db.form.findFirst).not.toHaveBeenCalled();
+    expect(db.submission.create).not.toHaveBeenCalled();
+  });
+
+  // `content-length` клиент не обязан присылать: при chunked-передаче старый
+  // код вызывал req.text() и собирал всё тело в память до проверки размера.
+  it("кап держит поток без content-length: лишние байты не читаются", async () => {
+    let read = 0;
+    const CHUNK = 8 * 1024;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (read >= 512 * 1024) {
+          controller.close();
+          return;
+        }
+        read += CHUNK;
+        controller.enqueue(new Uint8Array(CHUNK).fill(0x78));
+      },
+    });
+    const text = vi.fn(async () => {
+      throw new Error("тело буферизуется целиком через text()");
+    });
+    const req = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: stream,
+      text,
+    } as unknown as NextRequest;
+    const res = await POST(req, params);
+    expect(res.status).toBe(413);
+    expect(read, "поток остановлен на потолке, а не прочитан целиком").toBeLessThan(128 * 1024);
+    expect(text).not.toHaveBeenCalled();
+    expect(db.submission.create).not.toHaveBeenCalled();
   });
 
   it("тело больше 64 КБ → 413", async () => {
