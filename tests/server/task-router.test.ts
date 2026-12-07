@@ -18,11 +18,14 @@ beforeEach(() => {
 });
 
 describe("task router", () => {
-  it("list: dueDate asc с записью", async () => {
+  // `include: { entry: true }` тянул строку записи целиком (fieldsJson, seo-поля)
+  // на каждую задачу, а ни один экран `task.entry` не читает. Плюс потолок: без
+  // `take` список растёт вместе с базой и грузится в каждый рендер дашборда.
+  it("list: dueDate asc, без записи и с потолком", async () => {
     await caller("VIEWER", db).task.list();
     expect(db.editorialTask.findMany).toHaveBeenCalledWith({
       orderBy: { dueDate: "asc" },
-      include: { entry: true },
+      take: 200,
     });
   });
 

@@ -10,9 +10,14 @@ import { userRouter } from "./user";
 const TaskStatus = z.enum(["TODO", "IN_PROGRESS", "DONE"]);
 const TaskPriority = z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]);
 
+// Ни один экран не читает `task.entry`, а без потолка список тянул все задачи
+// вместе со строкой записи (fieldsJson, seo-поля) на каждую — на каждый рендер
+// дашборда и календаря.
+const TASK_LIST_MAX = 200;
+
 const taskRouter = createTRPCRouter({
   list: protectedProcedure.query(({ ctx }) =>
-    ctx.prisma.editorialTask.findMany({ orderBy: { dueDate: "asc" }, include: { entry: true } }),
+    ctx.prisma.editorialTask.findMany({ orderBy: { dueDate: "asc" }, take: TASK_LIST_MAX }),
   ),
   create: editorProcedure
     .input(z.object({

@@ -86,9 +86,12 @@ describe("entry list/get", () => {
         tags: { some: { tagId: "t1" } },
         OR: [{ title: { contains: "hello" } }, { slug: { contains: "hello" } }],
       },
+      // Срез, а не `collection: true`: строка коллекции содержит schemaJson
+      // (потолок 200 КБ на коллекцию), а календарь просит limit=1000 записей —
+      // полный include умножал схему на число строк в каждом ответе.
       include: {
-        collection: true,
-        stage: true,
+        collection: { select: { id: true, name: true, slug: true } },
+        stage: { select: { id: true, name: true } },
         tags: { include: { tag: true } },
         author: { select: { id: true, name: true, email: true } },
       },
@@ -109,8 +112,8 @@ describe("entry list/get", () => {
     expect(db.entry.findUnique).toHaveBeenCalledWith({
       where: { id: "e1" },
       include: {
-        collection: true,
-        stage: true,
+        collection: { select: { id: true, name: true, slug: true } },
+        stage: { select: { id: true, name: true } },
         blocks: { orderBy: { order: "asc" } },
         tags: { include: { tag: true } },
         revisions: { orderBy: { version: "desc" }, take: 20 },
