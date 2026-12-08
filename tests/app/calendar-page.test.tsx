@@ -45,8 +45,10 @@ function dayKey(d: Date): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// Зеркало формата из `cellLabel` в странице: месяц впереди, потому что axe
+// требует видимый текст ячейки одним рядом слов имени.
 const cellLabel = (d: Date) =>
-  d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" });
+  `${d.toLocaleDateString("ru-RU", { month: "long", year: "numeric" })}: ${d.getDate()}`;
 
 const ENTRY = {
   id: "e1",
@@ -186,12 +188,15 @@ describe("календарь: выбор дня", () => {
     // Имя ячейки = дата + названия внутри неё: aria-label только с датой
     // перекрывал содержимое кнопки, и для скринридера записи в дне исчезали.
     const today = screen.getByRole("button", {
-      name: `${cellLabel(localDay(0))}: Заметка о релизе, Прогнать гейт, Чужая задача`,
+      name: `${cellLabel(localDay(0))} Заметка о релизе, Прогнать гейт, Чужая задача`,
     });
     expect(today.getAttribute("aria-current")).toBe("date");
     expect(today.getAttribute("aria-pressed")).toBe("true");
     // сосед месяца подписан тем же форматом — «15» без месяца не читается
-    expect(container.querySelectorAll('[aria-label$="г."]').length).toBeGreaterThan(28);
+    const dated = [...container.querySelectorAll("button[aria-label]")].filter((b) =>
+      /\d{4}.*: \d+$/.test(b.getAttribute("aria-label") ?? ""),
+    );
+    expect(dated.length).toBeGreaterThan(28);
   });
 
   it("клик по другому дню переключает панель и дедлайн новой задачи", () => {
@@ -318,5 +323,28 @@ describe("календарь: доступное имя содержит вид�
     const { checked, offenders } = labelInName(screen.getAllByRole("button"));
     expect(checked).toBeGreaterThan(3);
     expect(offenders).toEqual([]);
+  });
+
+  it("счётчик переполнения дня попадает и в видимый текст, и в имя", () => {
+    // `labelInName` пропускает «+1»: его регулярка берёт только буквы, а axe
+    // считает цифровой маркер видимым текстом кнопки. Из-за этого теста на
+    // календаре хватило, чтобы jsdom остался зелёным, когда /calendar light
+    // дал два label-content-name-mismatch.
+    setQuery("entry.list", {
+      data: [
+        ENTRY,
+        { id: "e2", title: "Вторая заметка", status: "PUBLISHED", scheduledFor: localDay(0), publishedAt: localDay(0) },
+        { id: "e3", title: "Третья заметка", status: "PUBLISHED", scheduledFor: localDay(0), publishedAt: localDay(0) },
+      ],
+    });
+    const { container } = render(<CalendarPage />);
+    const today = container.querySelector('button[aria-current="date"]') as HTMLButtonElement;
+    // Пять дел на день, из них рисуются четыре: третья запись остаётся за
+    // кадром, и ровно об этом говорит маркер.
+    expect(today.textContent).toContain("+1");
+    expect(today.textContent).not.toContain("Третья заметка");
+    expect(today.getAttribute("aria-label")).toBe(
+      `${cellLabel(localDay(0))} Заметка о релизе, Вторая заметка, Прогнать гейт, Чужая задача, +1`,
+    );
   });
 });

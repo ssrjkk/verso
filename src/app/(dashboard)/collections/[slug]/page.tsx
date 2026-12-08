@@ -264,13 +264,16 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                       Ред.
                     </button>
                     {e.status !== "PUBLISHED" ? (
+                      // Видимая подпись = начало имени: axe ловит
+                      // label-content-name-mismatch, когда кнопка в таблице
+                      // читается «Публиковать», а скринридер слышит «Опубликовать …».
                       <button
                         type="button"
                         onClick={() => publish.mutate({ id: e.id })}
                         aria-label={`Опубликовать ${e.title}`}
                         className="rounded-sm border px-2 py-1 text-xs hover:border-green-500"
                       >
-                        Публиковать
+                        Опубликовать
                       </button>
                     ) : (
                       <button
@@ -279,7 +282,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                         aria-label={`Архивировать ${e.title}`}
                         className="rounded-sm border px-2 py-1 text-xs hover:border-yellow-500"
                       >
-                        Архив
+                        Архивировать
                       </button>
                     )}
                     <button

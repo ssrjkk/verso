@@ -24,17 +24,46 @@ function toKey(v: string | Date | null | undefined): string | null {
 }
 
 /**
- * Имя ячейки: полный месяц+год (без него соседние месяцы звучат одинаково) и
- * названия того, что в дне нарисовано. aria-label только с датой перекрывал бы
- * содержимое кнопки, и для скринридера записи внутри дня исчезали.
+ * Имя ячейки: месяц+год (без него соседние месяцы звучат одинаково) и то, что
+ * в дне нарисовано. aria-label только с датой перекрывал бы содержимое кнопки,
+ * и для скринридера записи внутри дня исчезали.
+ *
+ * Формат задаётся проверкой, а не вкусом. `label-content-name-mismatch` в axe
+ * требует, чтобы видимый текст шёл внутри имени одним рядом слов
+ * (`isContiguousSubsequence`), и при этом собирает видимый текст из текстовых
+ * узлов кнопки без разделителя (`visibleVirtual` = `join('')`). Отсюда три
+ * условия: месяц стоит впереди (иначе ряд рвётся после номера дня), маркер «+N»
+ * есть и в имени, и в разметке, и между узлами рисуются пробелы — без них
+ * «8» + «Заметка…» дают токен «8заметка», которого нет ни в одном читаемом
+ * имени. Разделяющие узлы держит `cellView` ниже.
  */
-function cellLabel(d: Date, items?: { entries: { title: string }[]; tasks: { title: string }[] }): string {
-  const date = d.toLocaleDateString("ru-RU", { day: "numeric", month: "long", year: "numeric" });
-  const titles = [
-    ...(items?.entries ?? []).slice(0, 2),
-    ...(items?.tasks ?? []).slice(0, 2),
-  ].map((x) => x.title);
-  return titles.length ? `${date}: ${titles.join(", ")}` : date;
+const CELL_VISIBLE = { entries: 2, tasks: 2 } as const;
+const CELL_VISIBLE_TOTAL = CELL_VISIBLE.entries + CELL_VISIBLE.tasks;
+
+type CellItems = {
+  entries: Array<{ id: string; title: string }>;
+  tasks: Array<{ id: string; title: string; status: string }>;
+};
+
+/** Что реально попадает в ячейку. Разметка и `aria-label` читают один объект,
+ *  иначе имя и нарисованный текст разъезжаются при любом изменении среза. */
+function cellView(items?: CellItems) {
+  const entries = items?.entries ?? [];
+  const tasks = items?.tasks ?? [];
+  const total = entries.length + tasks.length;
+  return {
+    entries: entries.slice(0, CELL_VISIBLE.entries),
+    tasks: tasks.slice(0, CELL_VISIBLE.tasks),
+    hidden: Math.max(0, total - CELL_VISIBLE_TOTAL),
+    empty: total === 0,
+  };
+}
+
+function cellLabel(d: Date, view: ReturnType<typeof cellView>): string {
+  const month = d.toLocaleDateString("ru-RU", { month: "long", year: "numeric" });
+  const parts = [...view.entries, ...view.tasks].map((x) => x.title);
+  if (view.hidden > 0) parts.push(`+${view.hidden}`);
+  return parts.length ? `${month}: ${d.getDate()} ${parts.join(", ")}` : `${month}: ${d.getDate()}`;
 }
 
 export default function CalendarPage() {
@@ -222,6 +251,7 @@ export default function CalendarPage() {
             {cells.map((d, i) => {
               const k = dayKey(d);
               const items = byDay.get(k);
+              const view = cellView(items);
               const inMonth = d.getMonth() === month;
               const isToday = k === dayKey(now);
               const isSelected = k === selected;
@@ -230,37 +260,50 @@ export default function CalendarPage() {
                   key={i}
                   type="button"
                   onClick={() => pickDay(d)}
-                  aria-label={cellLabel(d, items)}
+                  aria-label={cellLabel(d, view)}
                   aria-current={isToday ? "date" : undefined}
                   aria-pressed={isSelected}
                   className={`min-h-[84px] min-w-0 rounded-sm border p-1.5 text-left text-xs hover:border-accent ${
                     inMonth ? "" : "text-stone-600 dark:text-stone-400"
                   } ${isSelected ? "border-accent" : ""} ${isToday ? "bg-accent/10" : ""}`}
                 >
-                  <div className={`font-bold ${isToday ? "text-accent-ink dark:text-accent-soft" : ""}`}>{d.getDate()}</div>
+                  {/* `" "` после каждого узла — не косметика: flex-контейнер
+                      подавляет пусто-текстовых детей (вид не меняется), а axe
+                      перестаёт склеивать «8Заметка» в одно слово. */}
+                  <div className={`font-bold ${isToday ? "text-accent-ink dark:text-accent-soft" : ""}`}>
+                    {d.getDate()}{" "}
+                  </div>
                   <div className="mt-1 flex flex-col gap-0.5">
-                    {(items?.entries ?? []).slice(0, 2).map((e) => (
-                      <span key={e.id} className="truncate rounded bg-emerald-500/15 px-1 py-0.5" title={e.title}>
+                    {view.entries.flatMap((e) => [
+                      <span
+                        key={e.id}
+                        className="truncate rounded bg-emerald-500/15 px-1 py-0.5"
+                        title={e.title}
+                      >
                         {e.title}
-                      </span>
-                    ))}
-                    {(items?.tasks ?? []).slice(0, 2).map((t) => (
+                      </span>,
+                      " ",
+                    ])}
+                    {view.tasks.flatMap((t) => [
                       <span
                         key={t.id}
                         className={`truncate rounded px-1 py-0.5 ${t.status === "DONE" ? "bg-ink-950/10 line-through dark:bg-white/10" : "bg-amber-500/15"}`}
                         title={t.title}
                       >
                         {t.title}
-                      </span>
-                    ))}
-                    {((items?.entries.length ?? 0) + (items?.tasks.length ?? 0) > 4) && (
-                      <span className="opacity-60">
-                        +{(items?.entries.length ?? 0) + (items?.tasks.length ?? 0) - 4}
-                      </span>
-                    )}
-                    {!((items?.entries.length ?? 0) + (items?.tasks.length ?? 0)) && (
-                      <span className="opacity-40">—</span>
-                    )}
+                      </span>,
+                      " ",
+                    ])}
+                    {/* Без opacity: на светлой ячейке счётчик давал 4.45:1
+                        вместо 4.5 (axe color-contrast, serious). */}
+                    {view.hidden > 0 && [
+                      <span
+                        key="hidden"
+                        className="text-stone-600 dark:text-stone-400"
+                      >{`+${view.hidden}`}</span>,
+                      " ",
+                    ]}
+                    {view.empty && <span className="opacity-40">—</span>}
                   </div>
                 </button>
               );
@@ -268,7 +311,11 @@ export default function CalendarPage() {
           </div>
         </div>
         )}
-        <aside className="flex min-w-0 flex-col gap-3 rounded-sm border p-4" aria-live="polite">
+        <aside
+          aria-label="Панель дня"
+          className="flex min-w-0 flex-col gap-3 rounded-sm border p-4"
+          aria-live="polite"
+        >
           <h2 className="font-bold">
             {new Date(selected + "T00:00:00").toLocaleDateString("ru-RU", {
               weekday: "long",

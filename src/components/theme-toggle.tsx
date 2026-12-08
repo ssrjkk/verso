@@ -51,7 +51,11 @@ export function ThemeToggle({
     return (
       <button
         type="button"
-        aria-label={label}
+        // Видимый текст («Тема: …») и есть имя: aria-label поверх него дал бы
+        // label-content-name-mismatch в axe. Метка нужна только иконочной
+        // версии, где текста нет.
+        aria-label={compact ? label : undefined}
+        title={label}
         disabled
         className={cn(
           compact
@@ -70,8 +74,8 @@ export function ThemeToggle({
     <button
       type="button"
       onClick={() => setTheme(dark ? "light" : "dark")}
-      aria-label={label}
-      title={compact ? label : undefined}
+      aria-label={compact ? label : undefined}
+      title={label}
       className={cn(
         compact
           ? "grid size-9 place-items-center rounded-full border transition hover:border-accent/60 hover:text-accent-ink dark:hover:text-accent-soft"

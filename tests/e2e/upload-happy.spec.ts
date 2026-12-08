@@ -35,17 +35,20 @@ test("upload happy path: png 201 + виден в медиатеке", async ({ p
     `/api/trpc/media.list?batch=1&input=${encodeURIComponent(JSON.stringify({ "0": { json: { search: fname } } }))}`,
   );
   const found = ((await listed.json()) as Array<{ result: { data: { json: Array<{ id: string; url: string }> } } }>)[0].result.data.json;
-  if (found.length > 0) {
-    const actx = await browser.newContext({ storageState: "tests/e2e/.auth/admin.json" });
-    const apage = await actx.newPage();
-    await apage.request.post("/api/trpc/media.remove?batch=1", {
-      headers: { "content-type": "application/json" },
-      data: { "0": { json: { id: found[0].id } } },
-    });
-    await actx.close();
-    // Файл реально удалён с диска, а не только строка в БД
-    const { existsSync } = await import("node:fs");
-    const path = await import("node:path");
-    expect(existsSync(path.join(process.cwd(), "public", found[0].url.replace(/^\//, "")))).toBe(false);
-  }
+  // Раньше весь блок жил под `if (found.length > 0)`: если поиск по имени не
+  // сработал, тест проходил, ничего не проверив. Теперь поиск — часть
+  // контракта загрузки, а удаление файла с диска проверяется всегда.
+  expect(found, "загруженный файл найден в медиатеке по имени").toHaveLength(1);
+  const actx = await browser.newContext({ storageState: "tests/e2e/.auth/admin.json" });
+  const apage = await actx.newPage();
+  const removed = await apage.request.post("/api/trpc/media.remove?batch=1", {
+    headers: { "content-type": "application/json" },
+    data: { "0": { json: { id: found[0].id } } },
+  });
+  expect(removed.status(), "media.remove принял удаление").toBeLessThan(300);
+  await actx.close();
+  // Файл реально удалён с диска, а не только строка в БД
+  const { existsSync } = await import("node:fs");
+  const nodePath = await import("node:path");
+  expect(existsSync(nodePath.join(process.cwd(), "public", found[0].url.replace(/^\//, "")))).toBe(false);
 });

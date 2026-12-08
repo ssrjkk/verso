@@ -31,6 +31,10 @@ export default defineConfig({
       BETTER_AUTH_SECRET: "e2e-test-secret-32-chars-minimum!!",
       BETTER_AUTH_URL: "http://localhost:3100",
       NEXT_PUBLIC_APP_URL: "http://localhost:3100",
+      // Cron-маршруты настроены: отказ обязан быть 401, а не размытым
+      // «401 или 503». Случай ненастроенного секрета (503) покрыт
+      // tests/unit/cron-auth.test.ts и tests/api/cron-route.test.ts.
+      CRON_SECRET: "e2e-cron-secret",
     },
   },
   projects: [

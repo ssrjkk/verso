@@ -51,9 +51,17 @@ npm test
 npm run lint
 npm run typecheck
 npm run audit
+npm run test:coverage
+npm run coverage:floors
 npm run build
 npm run test:e2e
 ```
+
+`npm run coverage:floors` reads the summary from the previous command and holds a
+separate per-file floor for the server files where a regression is most expensive
+(the shared Vitest threshold is tree-wide, so a weak `entry.ts` can hide behind
+strong neighbours). The floors are a ratchet: they go up, and a pinned file
+disappearing from the summary is a failure.
 
 ## API
 

@@ -52,6 +52,9 @@ process.env.SEED_ALLOW ??= "1";
 process.env.BETTER_AUTH_SECRET ??= "e2e-test-secret-32-chars-minimum!!";
 process.env.BETTER_AUTH_URL ??= "http://localhost:3100";
 process.env.NEXT_PUBLIC_APP_URL ??= "http://localhost:3100";
+// Совпадает с playwright.config: cron-маршруты в харнессе настроены, поэтому
+// отказ — 401 (не настроен — 503, это проверено юнит-тестами).
+process.env.CRON_SECRET ??= "e2e-cron-secret";
 
 // Детерминированный baseline: e2e.db пересоздаётся при каждом старте сервера.
 // Иначе пользователи/роли от прошлых прогонов накапливаются и ломают
