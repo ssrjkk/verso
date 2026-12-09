@@ -1,7 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 // Управляемый мок tRPC-клиента для компонентных тестов.
 // Позволяет задать данные запросов/мутаций и шпионить за utils.invalidate().
+// Пути проверяются по настоящему appRouter (см. trpc-catalog): раньше прокси
+// принимал любой путь, и опечатка в имени процедуры означала «тест проходит,
+// ничего не проверяя».
 import { vi, type Mock } from "vitest";
+import { assertKnownProcedure, assertKnownUtilsPath } from "./trpc-catalog";
 
 type QueryConfig = {
   data?: unknown;
@@ -17,11 +20,22 @@ type MutationConfig = {
   isError?: boolean;
 };
 
+type MutationCallbacks = {
+  onSuccess?: (data: unknown, variables: unknown, context: unknown) => void;
+  onError?: (error: Error, variables: unknown, context: unknown) => void;
+};
+
+// Прокси-узел tRPC: вызываемый и одновременно индексируемый по любому имени.
+type TrpcMock = {
+  (...args: unknown[]): unknown;
+  readonly [key: string]: TrpcMock;
+};
+
 const queryConfigs = new Map<string, QueryConfig>();
 const lastQueryArgs = new Map<string, unknown[]>();
 const queryRefetches = new Map<string, Mock>();
 const mutationConfigs = new Map<string, MutationConfig>();
-const mutationOptions = new Map<string, any>();
+const mutationOptions = new Map<string, MutationCallbacks | undefined>();
 const mutationFns = new Map<string, { mutate: Mock; mutateAsync: Mock; reset: Mock }>();
 const utilsMocks = new Map<string, Mock>();
 
@@ -35,6 +49,7 @@ function getRefetch(path: string): Mock {
 }
 
 export function setQuery(path: string, config: QueryConfig): void {
+  assertKnownProcedure(path);
   queryConfigs.set(path, config);
 }
 
@@ -47,6 +62,7 @@ export function queryRefetch(path: string): Mock {
 }
 
 export function setMutation(path: string, config: MutationConfig): void {
+  assertKnownProcedure(path);
   mutationConfigs.set(path, config);
 }
 
@@ -66,10 +82,10 @@ export function utilsMock(path: string): Mock {
 function getMutationFns(path: string) {
   let fn = mutationFns.get(path);
   if (!fn) {
-    const mutate = vi.fn((input: unknown, callOptions?: any) =>
+    const mutate = vi.fn((input: unknown, callOptions?: MutationCallbacks) =>
       runMutation(path, input, callOptions),
     );
-    const mutateAsync = vi.fn((input: unknown, callOptions?: any) =>
+    const mutateAsync = vi.fn((input: unknown, callOptions?: MutationCallbacks) =>
       runMutation(path, input, callOptions, true),
     );
     fn = { mutate, mutateAsync, reset: vi.fn() };
@@ -78,7 +94,7 @@ function getMutationFns(path: string) {
   return fn;
 }
 
-function runMutation(path: string, input: unknown, callOptions?: any, asyncMode = false) {
+function runMutation(path: string, input: unknown, callOptions?: MutationCallbacks, asyncMode = false) {
   const config = mutationConfigs.get(path) ?? {};
   const options = mutationOptions.get(path);
   if (config.error) {
@@ -95,6 +111,7 @@ function runMutation(path: string, input: unknown, callOptions?: any, asyncMode 
 
 function queryHook(path: string) {
   return (...args: unknown[]) => {
+    assertKnownProcedure(path);
     lastQueryArgs.set(path, args);
     return {
       get data() {
@@ -118,7 +135,8 @@ function queryHook(path: string) {
 }
 
 function mutationHook(path: string) {
-  return (options?: unknown) => {
+  return (options?: MutationCallbacks) => {
+    assertKnownProcedure(path);
     mutationOptions.set(path, options);
     return {
       ...getMutationFns(path),
@@ -138,7 +156,18 @@ function mutationHook(path: string) {
   };
 }
 
-function utilsProxy(path = ""): any {
+// Терминальные методы `trpc.useUtils()`: путь до них — процедура или роутер.
+const UTILS_VERBS = new Set([
+  "invalidate",
+  "setValue",
+  "setInfiniteData",
+  "getData",
+  "fetch",
+  "refetch",
+  "cancel",
+]);
+
+function utilsProxy(path = ""): TrpcMock {
   return new Proxy(function utilsStub() {}, {
     get(_target, prop) {
       if (prop === "then") return undefined;
@@ -146,12 +175,22 @@ function utilsProxy(path = ""): any {
       return utilsProxy(path ? `${path}.${prop}` : prop);
     },
     apply(_target, _thisArg, args: unknown[]) {
+      const parts = path.split(".");
+      const verb = parts[parts.length - 1];
+      if (UTILS_VERBS.has(verb)) {
+        // Корневой `utils.invalidate()` сбрасывает весь кэш: у него нет пути, и
+        // сверять с каталогом нечего.
+        const target = parts.slice(0, -1).join(".");
+        if (target) assertKnownUtilsPath(target);
+      } else {
+        assertKnownUtilsPath(path);
+      }
       return utilsMock(path)(...args);
     },
-  });
+  }) as unknown as TrpcMock;
 }
 
-function group(path: string): any {
+function group(path: string): TrpcMock {
   return new Proxy(function trpcGroup() {}, {
     get(_target, prop) {
       if (typeof prop !== "string") return undefined;
@@ -160,10 +199,10 @@ function group(path: string): any {
       if (prop === "useUtils") return () => utilsProxy();
       return group(path ? `${path}.${prop}` : prop);
     },
-  });
+  }) as unknown as TrpcMock;
 }
 
-export const trpc = group("");
+export const trpc: TrpcMock = group("");
 
 export function resetTrpcMock(): void {
   queryConfigs.clear();

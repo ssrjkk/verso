@@ -540,8 +540,16 @@ describe("webhook router", () => {
     });
   });
 
-  it("toggle: MANAGER не получает secret; remove: без secret", async () => {
-    const toggled = await caller("MANAGER", db).webhook.toggle({ id: "w1", isActive: false });
+  // Единственная запись в webhookRouter, которая была editorProcedure:
+  // выключение эндпоинта затирает очередь доставок (webhook-outbox.ts:223-234
+  // отдаёт status:"FAILED"/"Endpoint disabled"), поэтому право — только ADMIN.
+  it("toggle: MANAGER отклоняется до записи; remove: без secret", async () => {
+    await expect(
+      caller("MANAGER", db).webhook.toggle({ id: "w1", isActive: false }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.webhookEndpoint.update).not.toHaveBeenCalled();
+
+    const toggled = await caller("ADMIN", db).webhook.toggle({ id: "w1", isActive: false });
     expect(toggled).not.toHaveProperty("secret");
     expect(db.webhookEndpoint.update).toHaveBeenCalledWith({
       where: { id: "w1" },

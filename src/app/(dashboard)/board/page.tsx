@@ -44,6 +44,9 @@ function KanbanCard({ card, stageId }: { card: Card; stageId: string }) {
     opacity: isDragging ? 0.5 : 1,
   };
   return (
+    // Имя карточки берётся из содержимого: `aria-label` полностью заменял его,
+    // и axe ловил label-content-name-mismatch на заголовок, коллекцию, статус
+    // и дату (6 узлов на /board light). Роль «ссылка» уже объясняет Enter.
     <div
       ref={setNodeRef}
       style={style}
@@ -51,7 +54,7 @@ function KanbanCard({ card, stageId }: { card: Card; stageId: string }) {
       {...listeners}
       tabIndex={0}
       role="link"
-      aria-label={`Открыть запись ${card.title}`}
+      data-testid="board-card"
       onKeyDown={(e) => {
         // Не затираем listeners.onKeyDown: dnd-kit KeyboardSensor поднимает
         // карточку по Space/Enter через тот же обработчик.

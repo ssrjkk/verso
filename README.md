@@ -30,7 +30,7 @@ delivery. The full Russian documentation is in [README.ru.md](README.ru.md).
 
 ## Quick start
 
-Node.js 20.9 or newer is required.
+Node.js 22.12+ or 24 LTS is required.
 
 ```bash
 cp .env.example .env
@@ -49,10 +49,19 @@ Production requires a real auth secret; test-only switches are documented in
 ```bash
 npm test
 npm run lint
-npx tsc --noEmit
+npm run typecheck
+npm run audit
+npm run test:coverage
+npm run coverage:floors
 npm run build
 npm run test:e2e
 ```
+
+`npm run coverage:floors` reads the summary from the previous command and holds a
+separate per-file floor for the server files where a regression is most expensive
+(the shared Vitest threshold is tree-wide, so a weak `entry.ts` can hide behind
+strong neighbours). The floors are a ratchet: they go up, and a pinned file
+disappearing from the summary is a failure.
 
 ## API
 
@@ -84,12 +93,15 @@ API keys belong in headers, never query strings. Cron routes require
 
 ## Stack
 
-Next.js 16, React 19, TypeScript, Tailwind CSS v4, tRPC, Prisma, SQLite, Better Auth,
+Next.js 16, React 19, TypeScript 6, Tailwind CSS v4, tRPC, Prisma, SQLite, Better Auth,
 dnd-kit, Zod, Vitest, Playwright and axe.
 
 ## Security
 
 - Server-side authorization guards and scoped API keys.
+- Public sign-up can be closed with `ALLOW_SIGNUP=false` (rejected before the
+  user row is written); bootstrapping the first admin on an empty database
+  stays possible with the flag off.
 - DNS and IP checks for webhook destinations, including redirects.
 - Controlled upload paths, MIME checks and size limits.
 - Output-side URL barriers, four of them: `safeImageUrl` for OG images,

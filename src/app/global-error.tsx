@@ -66,7 +66,7 @@ export default function GlobalError({
             </button>
             {/* global-error заменяет root layout: полная навигация надёжнее
                 клиентского Link, если router-контекст уже недоступен. */}
-            {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- global-error заменяет root layout, полная навигация надёжнее клиентского Link. */}
             <a
               href="/"
               style={{

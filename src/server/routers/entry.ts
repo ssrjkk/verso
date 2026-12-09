@@ -6,6 +6,7 @@ import { slugify } from "@/lib/slug";
 import { enqueueWebhooks, kickWebhookDrain } from "@/lib/webhook-outbox";
 import { EntryStatus, isEntryStatus } from "@/lib/entry-status";
 import { buildEntrySnapshot, parseEntrySnapshot } from "@/lib/entry-snapshot";
+import { ENTRY_SLUG_MAX, ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import { safeExternalHref } from "@/lib/safe-link";
 import { safeImageUrl } from "@/lib/og-image";
 import {
@@ -85,8 +86,11 @@ export const entryRouter = createTRPCRouter({
             : {}),
         },
         include: {
-          collection: true,
-          stage: true,
+          // Срез, а не полный ряд: collection.schemaJson доходит до 200 КБ, а
+          // календарь вызывает этот запрос с limit=1000 — схема умножалась на
+          // число строк в каждом ответе.
+          collection: { select: { id: true, name: true, slug: true } },
+          stage: { select: { id: true, name: true } },
           tags: { include: { tag: true } },
           author: { select: { id: true, name: true, email: true } },
         },
@@ -99,8 +103,8 @@ export const entryRouter = createTRPCRouter({
     ctx.prisma.entry.findUnique({
       where: { id: input.id },
       include: {
-        collection: true,
-        stage: true,
+        collection: { select: { id: true, name: true, slug: true } },
+        stage: { select: { id: true, name: true } },
         blocks: { orderBy: { order: "asc" } },
         tags: { include: { tag: true } },
         revisions: { orderBy: { version: "desc" }, take: 20 },
@@ -113,8 +117,8 @@ export const entryRouter = createTRPCRouter({
     .input(
       z.object({
         collectionId: z.string(),
-        title: z.string().min(1, "Заголовок: обязательное поле").max(300, "Заголовок: не длиннее 300 символов"),
-        slug: z.string().max(150, "Slug: не длиннее 150 символов").optional(),
+        title: z.string().min(1, "Заголовок: обязательное поле").max(ENTRY_TITLE_MAX, `Заголовок: не длиннее ${ENTRY_TITLE_MAX} символов`),
+        slug: z.string().max(ENTRY_SLUG_MAX, `Slug: не длиннее ${ENTRY_SLUG_MAX} символов`).optional(),
         excerpt: z.string().max(5000, "Анонс: не длиннее 5000 символов").optional(),
         fieldsJson: z.string().max(200_000, "Поля записи: не длиннее 200000 символов").default("{}"),
         stageId: z.string().optional(),
@@ -190,8 +194,8 @@ export const entryRouter = createTRPCRouter({
     .input(
       z.object({
         id: z.string(),
-        title: z.string().min(1, "Заголовок: обязательное поле").max(300, "Заголовок: не длиннее 300 символов").optional(),
-        slug: z.string().max(150, "Slug: не длиннее 150 символов").optional(),
+        title: z.string().min(1, "Заголовок: обязательное поле").max(ENTRY_TITLE_MAX, `Заголовок: не длиннее ${ENTRY_TITLE_MAX} символов`).optional(),
+        slug: z.string().max(ENTRY_SLUG_MAX, `Slug: не длиннее ${ENTRY_SLUG_MAX} символов`).optional(),
         excerpt: z.string().max(5000, "Анонс: не длиннее 5000 символов").optional(),
         status: EntryStatus.optional(),
         fieldsJson: z.string().max(200_000, "Поля записи: не длиннее 200000 символов").optional(),

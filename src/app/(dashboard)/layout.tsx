@@ -35,7 +35,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       >
         Перейти к контенту
       </a>
-      <aside className="no-print border-b border-ink-950/10 bg-paper-raised/80 p-4 dark:border-white/10 dark:bg-ink-900/50 md:flex md:min-h-screen md:flex-col md:gap-5 md:border-b-0 md:border-r md:p-5">
+      {/* Имя нужно, чтобы второй `complementary` (панель дня в календаре) не
+          совпадал с боковой: axe landmark-unique сравнивает однотипные
+          ориентиры по вычисляемому имени. */}
+      <aside
+        aria-label="Боковая панель"
+        className="no-print border-b border-ink-950/10 bg-paper-raised/80 p-4 dark:border-white/10 dark:bg-ink-900/50 md:flex md:min-h-screen md:flex-col md:gap-5 md:border-b-0 md:border-r md:p-5"
+      >
         <div className="flex items-center justify-between gap-3 md:block">
           <Link
             href="/"
@@ -78,7 +84,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                 >
                   <span
                     aria-hidden="true"
-                    className="hidden font-mono text-[10px] tracking-wider opacity-60 md:inline"
+                    className="hidden font-mono text-[10px] tracking-wider md:inline"
                   >
                     {n.index}
                   </span>

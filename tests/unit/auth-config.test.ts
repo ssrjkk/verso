@@ -7,13 +7,14 @@ type AuthConfig = {
   trustedOrigins?: string[];
   user?: { additionalFields?: { role?: { defaultValue?: string; input?: boolean } } };
   databaseHooks?: {
-    user?: { create?: { after?: (user: { id: string }) => Promise<void> } };
+    user?: { create?: { before?: () => Promise<void>; after?: (user: { id: string }) => Promise<void> } };
   };
 };
 
 const mocks = vi.hoisted(() => ({
   config: null as AuthConfig | null,
   applySignupRolePolicy: vi.fn(),
+  assertSignupAllowed: vi.fn(async () => undefined),
   prismaAdapter: vi.fn(() => ({ adapter: "prisma" })),
   prisma: { marker: "prisma" },
 }));
@@ -27,6 +28,7 @@ vi.mock("better-auth", () => ({
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: mocks.prismaAdapter }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
 vi.mock("@/lib/first-admin", () => ({ applySignupRolePolicy: mocks.applySignupRolePolicy }));
+vi.mock("@/lib/signup-policy", () => ({ assertSignupAllowed: mocks.assertSignupAllowed }));
 
 const saved = {
   nodeEnv: process.env.NODE_ENV,
@@ -189,6 +191,41 @@ describe("auth: bootstrap первого администратора", () => {
     await expect(after({ id: "u1" })).resolves.toBeUndefined();
 
     expect(spy).toHaveBeenCalledWith("[auth] applySignupRolePolicy failed:", failure);
+    spy.mockRestore();
+  });
+});
+
+// Гейт подписки живёт в before, а не в after: отклонённая попытка не должна
+// оставлять строку в "User". Проверяется именно привязка хука — поведение
+// самой политики покрыто tests/integration/signup-gate.test.ts на реальной БД.
+describe("auth: выключатель регистрации", () => {
+  beforeEach(() => {
+    setNodeEnv("test");
+    restore("ALLOW_SIGNUP", undefined);
+  });
+
+  async function beforeHook() {
+    await importAuth();
+    const before = mocks.config?.databaseHooks?.user?.create?.before;
+    expect(before).toBeTypeOf("function");
+    return before as () => Promise<void>;
+  }
+
+  it("before вызывает проверку на prisma-клиенте инсталляции", async () => {
+    const before = await beforeHook();
+    await before();
+    expect(mocks.assertSignupAllowed).toHaveBeenCalledWith(mocks.prisma);
+  });
+
+  it("отказ гейта срывает регистрацию, а не логируется как after-хук", async () => {
+    const before = await beforeHook();
+    const failure = new Error("Регистрация закрыта владельцем инсталляции");
+    mocks.assertSignupAllowed.mockRejectedValueOnce(failure);
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect(before()).rejects.toBe(failure);
+    expect(spy).not.toHaveBeenCalled();
+
     spy.mockRestore();
   });
 });

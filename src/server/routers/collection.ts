@@ -6,6 +6,7 @@ import { slugify } from "@/lib/slug";
 import { toCsv, parseCsv, sanitizeCsvCell } from "@/lib/csv";
 import { EntryStatus } from "@/lib/entry-status";
 import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import {
   checkCollectionSchema,
   collectionSchemaSchema,
@@ -52,6 +53,15 @@ type ImportRow = {
 
 const CSV_BASE_COLUMNS = ["title", "slug", "status", "updatedAt"] as const;
 const CSV_BASE_HEADERS = new Set(CSV_BASE_COLUMNS.map((column) => column.toLowerCase()));
+
+// Потолок строк на один импорт: 5 МБ CSV — это до ~50 000 строк, а каждая строка
+// стоит entry.create + revision + activityLog. Перебор ограничивается до чтения
+// коллизий slug, чтобы отказ не стоил обращений к БД.
+const MAX_IMPORT_ROWS = 2000;
+// SQLite пишет один процесс, а на строку приходится три запроса: одна
+// транзакция на весь файл блокирует CMS на всё время разбора. Пачка держит лок
+// коротким, accounting (imported/conflicts) остаётся точным между пачками.
+const IMPORT_CHUNK = 200;
 
 function csvFieldValue(value: unknown): unknown {
   if (value === undefined || value === null) return "";
@@ -239,6 +249,12 @@ export const collectionRouter = createTRPCRouter({
       const header = rows[0].map((h) => h.trim().toLowerCase());
       const hasHeader = header.includes("title") || header.includes("slug");
       const body = hasHeader ? rows.slice(1) : rows;
+      if (body.length > MAX_IMPORT_ROWS) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Слишком большой файл: ${body.length} строк, максимум ${MAX_IMPORT_ROWS}. Разбейте импорт.`,
+        });
+      }
       const ti = hasHeader ? header.indexOf("title") : 0;
       const si = hasHeader ? header.indexOf("slug") : 1;
 
@@ -283,6 +299,13 @@ export const collectionRouter = createTRPCRouter({
         const title = (row[ti] ?? "").trim();
         if (!title) {
           skipped += 1;
+          continue;
+        }
+        // Та же граница, что у entry.create: импорт не должен оставаться дырой
+        // в валидации, через которую в БД проходит заголовок на мегабайт. Slug
+        // дополнительно проверять нечем — slugify режет его до 120 символов.
+        if (title.length > ENTRY_TITLE_MAX) {
+          invalid += 1;
           continue;
         }
         const rawSlug = si >= 0 ? (row[si] ?? "").trim() : "";
@@ -333,18 +356,24 @@ export const collectionRouter = createTRPCRouter({
         result: T,
       ) => (invalid > 0 ? { ...result, invalid } : result);
       if (data.length) {
-        try {
-          await ctx.prisma.$transaction(async (tx) => {
-            for (const d of data) await createImportedEntry(tx, d);
-          });
-          return withInvalid({ imported: data.length, skipped, conflicts: 0 });
-        } catch (e) {
-          // Гонка параллельных импортов: P2002 на дубле slug.
-          // Добиваем построчно с точным учётом; прочие ошибки не глотаем.
-          if ((e as { code?: string }).code !== "P2002") throw e;
-          let imported = 0;
-          let conflicts = 0;
-          for (const d of data) {
+        let imported = 0;
+        let conflicts = 0;
+        for (let offset = 0; offset < data.length; offset += IMPORT_CHUNK) {
+          const chunk = data.slice(offset, offset + IMPORT_CHUNK);
+          try {
+            await ctx.prisma.$transaction(async (tx) => {
+              for (const d of chunk) await createImportedEntry(tx, d);
+            });
+            imported += chunk.length;
+            continue;
+          } catch (e) {
+            // Гонка параллельных импортов: P2002 на дубле slug. Добиваем
+            // построчно с точным учётом; прочие ошибки не глотаем.
+            if ((e as { code?: string }).code !== "P2002") throw e;
+          }
+          // Добор ограничен одной пачкой: уже закоммиченные строки предыдущих
+          // пачек не должны превратиться в конфликты повторной вставкой.
+          for (const d of chunk) {
             try {
               await ctx.prisma.$transaction(async (tx) => {
                 await createImportedEntry(tx, d);
@@ -355,8 +384,8 @@ export const collectionRouter = createTRPCRouter({
               conflicts++;
             }
           }
-          return withInvalid({ imported, skipped, conflicts });
         }
+        return withInvalid({ imported, skipped, conflicts });
       }
       return withInvalid({ imported: 0, skipped, conflicts: 0 });
     }),

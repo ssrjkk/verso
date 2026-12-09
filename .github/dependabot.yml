@@ -10,8 +10,37 @@ updates:
     labels:
       - "dependencies"
     groups:
+      # Версии внутри этих наборов должны совпадать: npm ci падает при
+      # рассогласованных peer-зависимостях.
+      trpc:
+        patterns:
+          - "@trpc/*"
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+      prisma:
+        patterns:
+          - "prisma"
+          - "@prisma/*"
+      next:
+        patterns:
+          - "next"
+          - "eslint-config-next"
       npm-minor-patch:
         update-types: ["minor", "patch"]
+    ignore:
+      # typescript-eslint 8.x объявляет peer `typescript <6.1`; TS 7 пока
+      # несовместим с линтером.
+      - dependency-name: "typescript"
+        versions: [">=7"]
+      # eslint-config-next 16.5 тянет плагины с peer `eslint <=9`.
+      - dependency-name: "eslint"
+        versions: [">=10"]
+      # @prisma/adapter-better-sqlite3 7.10 требует better-sqlite3 ^12.
+      # v13 создал бы вторую нативную копию; вернуться после обновления адаптера.
+      - dependency-name: "better-sqlite3"
+        versions: [">=13"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

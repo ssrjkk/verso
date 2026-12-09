@@ -390,4 +390,75 @@ describe("collection importCsv", () => {
       caller("VIEWER", db).collection.importCsv({ collectionId: "c1", csv: "title\nT" }),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
+
+  // entry.create принимает title ≤300 и slug ≤150, импорт же писал через prisma
+  // напрямую: файл из Excel мог положить запись с заголовком в мегабайт, чего не
+  // позволяет больше ни один путь.
+  it("title длиннее потолка entry.create -> invalid без записи", async () => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: `title\n${"д".repeat(301)}`,
+    });
+    expect(out).toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+    expect(db.entry.create).not.toHaveBeenCalled();
+  });
+
+  it("slug из длинного заголовка остаётся в потолке entry", async () => {
+    // Проверять длину slug в импорте нечем и не нужно: slugify режет значение
+    // до 120 символов (src/lib/slug.ts:17), а это ниже потолка из
+    // src/lib/entry-limits.ts:7. Тест держит саму границу среза: если `slice`
+    // уйдёт, импорт начнёт плодить slug длиннее позволенного.
+    const title = "word ".repeat(40).trim();
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: `title\n${title}`,
+    });
+    expect(out).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+    const slug = (db.entry.create.mock.calls[0][0] as { data: { slug: string } }).data.slug;
+    expect(slug.length).toBeLessThanOrEqual(120);
+  });
+
+  it("строк больше потолка -> BAD_REQUEST до единого обращения к БД", async () => {
+    const rows = Array.from({ length: 2001 }, (_, i) => `T${i},t-${i}`);
+    await expect(
+      caller("MANAGER", db).collection.importCsv({
+        collectionId: "c1",
+        csv: ["title,slug", ...rows].join("\n"),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.entry.create).not.toHaveBeenCalled();
+    expect(db.entry.findMany).not.toHaveBeenCalled();
+  });
+
+  // Один `$transaction` на весь файл блокирует единственного писателя SQLite на
+  // всё время разбора: 2000 строк = 8000 запросов в одной транзакции. Пачка
+  // ограничивает длину лока, а построчный добор после P2002 обязан идти только
+  // по неудавшейся пачке, иначе уже записанные строки считаются конфликтами.
+  it("запись идёт пачками по 200, а не одной транзакцией на файл", async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => `T${i},t-${i}`);
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: ["title,slug", ...rows].join("\n"),
+    });
+    expect(out).toEqual({ imported: 250, skipped: 0, conflicts: 0 });
+    expect(db.$transaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("P2002 во второй пачке: добор только её строк, первая не задваивается", async () => {
+    const unique = Object.assign(new Error("unique"), { code: "P2002" });
+    const rows = Array.from({ length: 201 }, (_, i) => `T${i},t-${i}`);
+    (db.entry.create as MockFn).mockImplementation(async ({ data }: { data: { slug: string } }) => {
+      if (data.slug === "t-200") throw unique;
+      return { id: `e-${data.slug}` };
+    });
+
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: ["title,slug", ...rows].join("\n"),
+    });
+
+    expect(out).toEqual({ imported: 200, skipped: 0, conflicts: 1 });
+    // 200 строк первой пачки + 1 попытка пачкой + 1 построчная.
+    expect(db.entry.create).toHaveBeenCalledTimes(202);
+  });
 });

@@ -12,13 +12,18 @@ function baseUrl(): string {
   );
 }
 
-/** Публичные URL (только опубликованные записи). Единый источник для sitemap-маршрутов. */
+/**
+ * Публичные URL (опубликованные и индексируемые записи). Единый источник для
+ * sitemap-маршрутов. `noIndex` фильтруется здесь же, где
+ * src/app/p/[collection]/[slug]/page.tsx:99 отдаёт `robots: { index: false }`,
+ * — иначе sitemap противоречит own robots-тегу.
+ */
 export async function getSitemapEntries(): Promise<SitemapEntry[]> {
   const base = baseUrl();
   const [collections, entries] = await Promise.all([
     prisma.collection.findMany({ select: { slug: true, updatedAt: true } }),
     prisma.entry.findMany({
-      where: { status: "PUBLISHED" },
+      where: { status: "PUBLISHED", noIndex: false },
       select: { slug: true, updatedAt: true, publishedAt: true, collection: { select: { slug: true } } },
     }),
   ]);

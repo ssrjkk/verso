@@ -144,28 +144,67 @@ test.describe.serial("visual: страницы × вьюпорты × темы",
       // 12 страниц × (рендер + axe) на загруженном CI. 90 с один раз не хватило
       // в полном прогоне; 180 с — запас без ослабления проверок.
       test.setTimeout(180_000);
-      const { ctx, page } = await themedPage(browser, theme, { w: 1440, h: 900 }, ADMIN);
-      try {
-        for (const p of pages()) {
-          // Публичные страницы — в том же контексте без сессии: редирект
-          // на sign-in тоже валиден для axe, но проверяем саму страницу.
-          if (!p.auth) {
-            await ctx.clearCookies();
-          }
+      const list = pages();
+      let audited = 0;
+      const offenders: string[] = [];
+      // `landmark-unique` — moderate, и в общий фильтр не попадает. Он закрепён
+      // отдельно, потому что на нём уже ловили: два безымянных `<aside>`
+      // (боковая панель layout и панель дня в календаре) дали дублирующий
+      // ориентир, а безымянный `<aside>` вообще нечем проверить — без этого
+      // списка починка осталась бы незащищённой.
+      const landmarkOffenders: string[] = [];
+      for (const p of list) {
+        // Контекст на страницу: `clearCookies()` на общем контексте ради
+        // публичной страницы выбивал админ-сессию, и axe проаудитил /sign-in
+        // вместо остальных продуктовых страниц — гейт при этом оставался зелёным.
+        const { ctx, page } = await themedPage(
+          browser,
+          theme,
+          { w: 1440, h: 900 },
+          p.auth ? ADMIN : undefined,
+        );
+        try {
           await page.goto(p.path, { waitUntil: "domcontentloaded" });
           await settle(page);
+          // Сессия могла не подхватиться: без этой проверки axe 12 раз
+          // проаудитил бы страницу входа и остался зелёным.
+          expect(
+            new URL(page.url()).pathname,
+            `${p.name} ${theme}: открылась целевая страница, а не редирект`,
+          ).toBe(p.path);
           const results = await new AxeBuilder({ page }).analyze();
+          expect(
+            results.passes.length,
+            `${p.name} ${theme}: axe analysировал страницу (есть проверенные правила)`,
+          ).toBeGreaterThan(0);
           const blocking = results.violations.filter(
             (v) => v.impact === "serious" || v.impact === "critical",
           );
-          const details = blocking.flatMap((v) =>
-            v.nodes.map((n) => `${v.id}(${v.impact}): ${n.target.join(" ")}`),
+          // Находки собираются в список, а не проверяются в цикле: `expect`
+          // падал на первой же странице, и сколько нарушений осталось дальше —
+          // было не видно. Один прогон = полный список.
+          offenders.push(
+            ...blocking.flatMap((v) =>
+              v.nodes.map((n) => `${p.name} ${theme}: ${v.id}(${v.impact}): ${n.target.join(" ")}`),
+            ),
           );
-          expect(details, `${p.name} ${theme}: serious/critical`).toEqual([]);
+          landmarkOffenders.push(
+            ...results.violations
+              .filter((v) => v.id === "landmark-unique")
+              .flatMap((v) =>
+                v.nodes.map((n) => `${p.name} ${theme}: ${v.id}(${v.impact}): ${n.target.join(" ")}`),
+              ),
+          );
+          audited += 1;
+        } finally {
+          await ctx.close();
         }
-      } finally {
-        await ctx.close();
       }
+      // Антивакуум: пустой список страниц сделал бы тест вечной победой.
+      expect(audited, `${theme}: страниц проаудировано`).toBeGreaterThanOrEqual(list.length);
+      expect(list.length, "страниц в списке axe меньше 12").toBeGreaterThanOrEqual(12);
+      expect(offenders, `${theme}: есть serious/critical нарушения`).toEqual([]);
+      expect(landmarkOffenders, `${theme}: дублирующиеся/безымянные ориентиры`).toEqual([]);
     });
   }
 });
@@ -261,7 +300,10 @@ test.describe.serial("visual: состояния, клавиатура, диал
     try {
       await page.goto("/board", { waitUntil: "domcontentloaded" });
       await settle(page);
-      const card = page.locator('[role="link"][aria-label^="Открыть запись"]').first();
+      // Цепляемся за `data-testid`, а не за `aria-label`: имя карточки теперь
+      // её же видимый текст (axe: label-content-name-mismatch), и селектор по
+      // формулировке молча отвалился бы на «карточка есть» при смене копирайта.
+      const card = page.locator('[role="link"][data-testid="board-card"]').first();
       await expect(card, "карточка на доске есть").toBeVisible({ timeout: 15000 });
       await card.focus();
       await expect(card).toBeFocused();
@@ -289,13 +331,46 @@ test.describe.serial("visual: состояния, клавиатура, диал
         title: `E2E builder kbd ${Date.now()}`,
       });
       const id = (created.result?.data.json as { id: string }).id;
+      // Два блока засеиваются обязательно: без них проверка сводилась к
+      // подсчёту любого tabindex на странице и проходила на пустом билдере.
+      const { status } = await trpc(page, "block.upsertMany", {
+        entryId: id,
+        blocks: [
+          { type: "HERO", order: 0, isVisible: true, propsJson: "{}" },
+          { type: "FAQ", order: 1, isVisible: true, propsJson: "{}" },
+        ],
+      });
+      expect(status, "блоки засеяны").toBeLessThan(300);
+
       await page.goto(`/entries/${id}`, { waitUntil: "domcontentloaded" });
       await settle(page);
-      // Ручки сортировки блоков — кнопки с доступным именем или карточки с tabIndex.
-      const handles = page.locator('[aria-label*="перетащ" i], [aria-label*="drag" i], [data-drag-handle="true"]');
-      const handleCount = await handles.count();
-      const focusables = handleCount > 0 ? handleCount : await page.locator("[tabindex]").count();
-      expect(focusables, "у блоков есть клавиатурные ручки/фокус").toBeGreaterThan(0);
+      const handles = page.locator('[aria-label="Перетащить блок"]');
+      await expect(handles, "у каждого блока есть клавиатурная ручка").toHaveCount(2);
+
+      const labels = async () =>
+        (await handles.evaluateAll((els) =>
+          els.map((el) => el.parentElement?.querySelector("span")?.textContent?.trim() ?? ""),
+        )).map((t) => t.split(" · ")[0]);
+      expect(await labels(), "засечённый порядок блоков").toEqual([
+        "Шапка (Hero)",
+        "Вопросы и ответы",
+      ]);
+
+      await handles.first().focus();
+      await expect(handles.first(), "ручка получает фокус с клавиатуры").toBeFocused();
+      // Паузы между нажатиями обязательны: KeyboardSensor фиксирует старт
+      // перетаскивания в React-состоянии, а три keydown подряд без кадров между
+      // ними оставляют сенсор без активного драга. Замерено: без пауз порядок не
+      // меняется, с 300 мс — меняется стабильно.
+      await page.keyboard.press("Space");
+      await page.waitForTimeout(300);
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(300);
+      await page.keyboard.press("Space");
+
+      await expect
+        .poll(labels, { message: "KeyboardSensor переставляет блоки" })
+        .toEqual(["Вопросы и ответы", "Шапка (Hero)"]);
     } finally {
       await ctx.close();
     }

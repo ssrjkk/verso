@@ -89,6 +89,48 @@ describe("счётчики тестов в README", () => {
   });
 });
 
+// Журнал ссылается не только на код: логи красных прогонов и скрипты негативного
+// контроля лежат в рабочем каталоге, который в репозиторий не попадает. Без
+// проверки такой путь — правка, которую невозможно опровергнуть: через пять
+// релизов читатель не узнает, что артефакта не было и числа взять неоткуда.
+describe("пути в журнале разрешимы", () => {
+  const journal = read(path.join("docs", "DECISIONS.md"));
+  // Верхние каталоги дерева: путь с таким префиксом обязан существовать.
+  const REPO_DIRS = ["src/", "tests/", "docs/", "prisma/", "public/", "scripts/"];
+  // Вне дерева: рабочий каталог замеров (`.evidence/…`, `forms_intake/…`,
+  // `integration/…) и генератор Prisma — в verso он пишет в node_modules, а
+  // `src/generated/…` в журнале относится к дереву corvid. Каждый обязан быть
+  // назван в преамбуле, иначе ссылка в никуда снова становится правдой.
+  const OUT_OF_TREE = ["src/generated/", ".evidence/", "forms_intake/", "integration/"];
+  const EXT = /\.(?:ts|tsx|js|mjs|cjs|py|log|raw|json|txt|stdout|sql|md|yml|yaml)\b/;
+  const candidates = [
+    ...new Set([...journal.matchAll(/`([^`\s]{3,160})`/g)].map((m) => m[1])),
+  ]
+    .map((p) => p.replace(/:.*$/, "").replace(/^\.\//, ""))
+    .filter(
+      (p) =>
+        p.includes("/") &&
+        !p.includes("*") &&
+        EXT.test(p) &&
+        [...REPO_DIRS, ...OUT_OF_TREE].some((prefix) => p.startsWith(prefix)),
+    );
+
+  it("квалифицированных путей достаточно, чтобы проверка не выродилась", () => {
+    expect(candidates.length, `найдено путей: ${candidates.length}`).toBeGreaterThanOrEqual(30);
+  });
+
+  it("каждый путь существует либо объявлен вне дерева", () => {
+    const preamble = journal.slice(0, journal.indexOf("## P0-A"));
+    const undeclared = OUT_OF_TREE.filter((prefix) => !preamble.includes(prefix));
+    expect(undeclared, `преамбула журнала не объявляет: ${undeclared.join(", ")}`).toEqual([]);
+
+    const missing = candidates.filter(
+      (p) => !OUT_OF_TREE.some((prefix) => p.startsWith(prefix)) && !fs.existsSync(path.join(ROOT, p)),
+    );
+    expect(missing, `несуществующие пути: ${missing.join(", ")}`).toEqual([]);
+  });
+});
+
 describe("журнал решений — это журнал", () => {
   // §28 попал в файл раньше §27, и в документе на тысячу строк такой перекос не
   // замечает никто: читатель, который ищет «последнее решение», уходит в конец и

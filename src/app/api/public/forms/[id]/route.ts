@@ -33,6 +33,19 @@ const MAX_SUBMITTED_KEYS = 80;
 // форм, а форма в адресе всё равно не ограничивает того, кто её знает.
 const ADDRESS_CAPACITY = 20;
 const ADDRESS_WINDOW_MS = 60_000;
+// Второе ведро — общий потолок на весь intake. Оно не зависит от заголовков,
+// поэтому подмена `X-Forwarded-For` (при TRUSTED_PROXY_HOPS=1 перед приложением
+// нет прокси, и последний элемент цепочки пишет сам клиент) не покупает
+// бесконечный бюджет: флуд упирается сюда раньше, чем в БД.
+const GLOBAL_KEY = "form:global";
+const GLOBAL_CAPACITY_DEFAULT = 120;
+
+export function intakeGlobalCapacity(
+  raw: string | undefined = process.env.FORM_INTAKE_GLOBAL_PER_MIN,
+): number {
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : GLOBAL_CAPACITY_DEFAULT;
+}
 
 const IntakeBody = z.object({
   fields: z.record(z.string(), z.unknown()).default({}),
@@ -61,10 +74,38 @@ function declaredTooLarge(req: NextRequest): boolean {
 
 async function readBody(req: NextRequest): Promise<string | null> {
   if (declaredTooLarge(req)) return null;
-  const text = await req.text().catch(() => null);
-  if (text === null) return null;
-  // Buffer.byteLength, а не text.length: UTF-8 может занять больше, чем символов.
-  return Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES ? null : text;
+  const stream = req.body;
+  if (!stream) {
+    const text = await req.text().catch(() => null);
+    if (text === null) return null;
+    return Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES ? null : text;
+  }
+
+  // Чтение по чанкам, а не `req.text()`: при chunked-передаче без content-length
+  // весь поток оказался бы в памяти до проверки размера. Считаем байты, а не
+  // символы, и обрываем поток на первом же чанке, превысившем потолок.
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      size += value.byteLength;
+      if (size > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.from(Buffer.concat(chunks, size)).toString("utf8");
 }
 
 /**
@@ -94,6 +135,16 @@ export async function POST(
 ) {
   const { id } = await params;
   const ip = getClientIp(req.headers);
+
+  // Общий потолок раньше адресного: он не зависит от заголовков, поэтому
+  // проверяется первым и держит флуд с подставных адресов.
+  const global = checkRateLimit(GLOBAL_KEY, {
+    capacity: intakeGlobalCapacity(),
+    windowMs: ADDRESS_WINDOW_MS,
+  });
+  if (!global.ok) {
+    return fail(429, { error: "Too many requests" }, global.retryAfterMs);
+  }
 
   const verdict = checkRateLimit(`form:${ip}`, {
     capacity: ADDRESS_CAPACITY,

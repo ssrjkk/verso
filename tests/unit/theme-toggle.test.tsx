@@ -15,7 +15,10 @@ describe("ThemeToggle: серверный рендер", () => {
 
     expect(html).toContain("Тема: …");
     expect(html).toContain("disabled");
-    expect(html).toContain('aria-label="Переключить тему"');
+    // Текст виден → он и есть доступное имя. aria-label поверх «Тема: …» ломает
+    // label-content-name-mismatch в axe: имя не содержит видимую подпись.
+    expect(html).not.toContain('aria-label="Переключить тему"');
+    expect(html).toContain('title="Переключить тему"');
     expect(mocks.setTheme).not.toHaveBeenCalled();
   });
 

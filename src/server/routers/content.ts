@@ -398,7 +398,11 @@ export const webhookRouter = createTRPCRouter({
         select: WEBHOOK_SAFE_SELECT,
       });
     }),
-  toggle: editorProcedure
+  // adminProcedure, а не editorProcedure: выключение эндпоинта не «правка
+  // контента», а остановка доставки — очередь на неактивном эндпоинте
+  // закрывается как FAILED/"Endpoint disabled" (webhook-outbox.ts:223-234),
+  // то есть MANAGER одним кликом теряет накопленные события без следа.
+  toggle: adminProcedure
     .input(z.object({ id: z.string(), isActive: z.boolean() }))
     .mutation(({ ctx, input }) =>
       ctx.prisma.webhookEndpoint.update({

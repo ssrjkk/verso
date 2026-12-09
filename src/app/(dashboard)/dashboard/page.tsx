@@ -120,10 +120,15 @@ export default function DashboardPage() {
               <dt className="font-mono text-[10px] uppercase tracking-[0.16em] text-stone-600 dark:text-stone-400">
                 {c.label}
               </dt>
+              {/* Заметка внутри <dd>: <p> соседом у <dt>/<dd> остаётся
+                  содержимым <div>-обёртки, а там дозволены только dt/dd
+                  (axe: definition-list, serious). */}
               <dd className="font-display text-4xl font-bold leading-none text-accent-ink dark:text-accent-soft">
                 {c.value}
+                <span className="mt-1 block font-sans text-xs font-normal text-stone-600 dark:text-stone-400">
+                  {c.note}
+                </span>
               </dd>
-              <p className="text-xs text-stone-600 dark:text-stone-400">{c.note}</p>
             </div>
           ))}
         </dl>

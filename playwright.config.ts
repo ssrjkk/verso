@@ -2,11 +2,21 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  use: { baseURL: "http://localhost:3100" },
+  // Случайно закоммиченный .only не должен молча выключать остальные тесты.
+  forbidOnly: !!process.env.CI,
+  retries: process.env.CI ? 1 : 0,
+  reporter: [["list"], ["html", { open: "never" }]],
+  use: {
+    baseURL: "http://localhost:3100",
+    trace: "on-first-retry",
+    screenshot: "only-on-failure",
+  },
   webServer: {
     command: "node tests/e2e/serve.mjs",
     port: 3100,
-    reuseExistingServer: !process.env.CI,
+    // e2e.db пересоздаётся только при старте serve.mjs: переиспользованный
+    // локальный сервер оставил бы данные прошлого прогона.
+    reuseExistingServer: false,
     timeout: 420 * 1000,
     env: {
       DATABASE_URL: "file:./prisma/e2e.db",
@@ -21,6 +31,10 @@ export default defineConfig({
       BETTER_AUTH_SECRET: "e2e-test-secret-32-chars-minimum!!",
       BETTER_AUTH_URL: "http://localhost:3100",
       NEXT_PUBLIC_APP_URL: "http://localhost:3100",
+      // Cron-маршруты настроены: отказ обязан быть 401, а не размытым
+      // «401 или 503». Случай ненастроенного секрета (503) покрыт
+      // tests/unit/cron-auth.test.ts и tests/api/cron-route.test.ts.
+      CRON_SECRET: "e2e-cron-secret",
     },
   },
   projects: [

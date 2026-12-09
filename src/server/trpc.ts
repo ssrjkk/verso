@@ -72,7 +72,7 @@ export const editorProcedure = protectedProcedure.use(({ ctx, next }) => {
 
 // Доступно только ADMIN: коллекции, стадии workflow, медиатека (remove,
 // deleteMany), редиректы (removeRedirect), API-ключи, вебхуки и роли.
-// Удаление записи — editorProcedure (routers/entry.ts:497): MANAGER теряет
+// Удаление записи — editorProcedure (routers/entry.ts:514): MANAGER теряет
 // контент, но не конфигурацию, поэтому слово «удаление» сюда не подходит.
 export const adminProcedure = protectedProcedure.use(({ ctx, next }) => {
   if (ctx.user.role !== "ADMIN") {
