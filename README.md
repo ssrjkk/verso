@@ -126,3 +126,5 @@ dnd-kit, Zod, Vitest, Playwright and axe.
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+**Made by [ssrjkk](https://github.com/ssrjkk).**
