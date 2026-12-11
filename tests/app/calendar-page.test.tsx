@@ -325,6 +325,38 @@ describe("календарь: доступное имя содержит вид�
     expect(offenders).toEqual([]);
   });
 
+  it.each([
+    { entryCount: 3, taskCount: 0, hidden: 1 },
+    { entryCount: 0, taskCount: 4, hidden: 2 },
+    { entryCount: 4, taskCount: 1, hidden: 2 },
+  ])("считает всё скрытое: $entryCount записей, $taskCount задач", ({ entryCount, taskCount, hidden }) => {
+    setQuery("entry.list", {
+      data: Array.from({ length: entryCount }, (_, i) => ({
+        ...ENTRY,
+        id: `entry-${i}`,
+        title: `Запись ${i + 1}`,
+      })),
+    });
+    setQuery("task.list", {
+      data: Array.from({ length: taskCount }, (_, i) => ({
+        ...TASK_MINE,
+        id: `task-${i}`,
+        title: `Задача ${i + 1}`,
+      })),
+    });
+    const { container } = render(<CalendarPage />);
+    const today = container.querySelector('button[aria-current="date"]') as HTMLButtonElement;
+    expect(today.querySelectorAll("span[title]")).toHaveLength(
+      Math.min(2, entryCount) + Math.min(2, taskCount),
+    );
+    expect(within(today).getByText(`+${hidden}`)).toBeTruthy();
+    expect(today.getAttribute("aria-label")?.endsWith(`+${hidden}`)).toBe(true);
+
+    const panel = screen.getByRole("complementary", { name: "Панель дня" });
+    expect(within(panel).queryAllByRole("link")).toHaveLength(entryCount);
+    expect(within(panel).queryAllByRole("checkbox")).toHaveLength(taskCount);
+  });
+
   it("счётчик переполнения дня попадает и в видимый текст, и в имя", () => {
     // `labelInName` пропускает «+1»: его регулярка берёт только буквы, а axe
     // считает цифровой маркер видимым текстом кнопки. Из-за этого теста на
