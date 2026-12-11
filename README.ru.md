@@ -193,3 +193,7 @@ docs/DEPLOYMENT.md     # деплой, backup/restore, обновление SQLi
 ## Лицензия
 
 [MIT](LICENSE) © 2026 Verso contributors
+
+## Автор
+
+**Сделано [ssrjkk](https://github.com/ssrjkk).**
