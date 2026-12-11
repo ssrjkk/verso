@@ -38,7 +38,6 @@ function toKey(v: string | Date | null | undefined): string | null {
  * имени. Разделяющие узлы держит `cellView` ниже.
  */
 const CELL_VISIBLE = { entries: 2, tasks: 2 } as const;
-const CELL_VISIBLE_TOTAL = CELL_VISIBLE.entries + CELL_VISIBLE.tasks;
 
 type CellItems = {
   entries: Array<{ id: string; title: string }>;
@@ -48,13 +47,13 @@ type CellItems = {
 /** Что реально попадает в ячейку. Разметка и `aria-label` читают один объект,
  *  иначе имя и нарисованный текст разъезжаются при любом изменении среза. */
 function cellView(items?: CellItems) {
-  const entries = items?.entries ?? [];
-  const tasks = items?.tasks ?? [];
-  const total = entries.length + tasks.length;
+  const entries = items?.entries.slice(0, CELL_VISIBLE.entries) ?? [];
+  const tasks = items?.tasks.slice(0, CELL_VISIBLE.tasks) ?? [];
+  const total = (items?.entries.length ?? 0) + (items?.tasks.length ?? 0);
   return {
-    entries: entries.slice(0, CELL_VISIBLE.entries),
-    tasks: tasks.slice(0, CELL_VISIBLE.tasks),
-    hidden: Math.max(0, total - CELL_VISIBLE_TOTAL),
+    entries,
+    tasks,
+    hidden: total - entries.length - tasks.length,
     empty: total === 0,
   };
 }
