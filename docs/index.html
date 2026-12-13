@@ -596,18 +596,21 @@ document.querySelectorAll('[data-copy]').forEach(function(btn){
   btn.addEventListener('click',function(){
     var box=btn.closest('.codebox');
     var text=box?box.querySelector('pre').innerText:'';
-    function done(){
+    function feedback(label){
       var old=btn.textContent;
-      btn.textContent='Скопировано';
+      btn.textContent=label;
       btn.disabled=true;
       setTimeout(function(){btn.textContent=old;btn.disabled=false;},1600);
     }
+    function done(){feedback('Скопировано');}
     function fallback(){
       var ta=document.createElement('textarea');
       ta.value=text;ta.style.position='fixed';ta.style.opacity='0';
       document.body.appendChild(ta);ta.select();
-      try{document.execCommand('copy');}catch(e){}
-      document.body.removeChild(ta);done();
+      var copied=false;
+      try{copied=document.execCommand('copy')===true;}catch(e){}
+      document.body.removeChild(ta);
+      if(copied) done(); else feedback('Скопируйте команду вручную');
     }
     if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done,fallback);}
     else{fallback();}
