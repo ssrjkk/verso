@@ -30,6 +30,8 @@ async function user(role: "ADMIN" | "MANAGER" | "VIEWER") {
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "verso-roles-"));
   const dbFile = path.join(dir, "test.db").replace(/\\/g, "/");
+  // Prisma on Windows needs an existing SQLite file in the fresh test directory.
+  fs.closeSync(fs.openSync(path.join(dir, "test.db"), "a"));
   execSync("npx prisma migrate deploy", {
     cwd: process.cwd(),
     env: { ...process.env, DATABASE_URL: `file:${dbFile}` },
