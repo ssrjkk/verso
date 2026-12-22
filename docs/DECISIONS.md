@@ -1924,3 +1924,28 @@ MANAGER. `media.list`/`media.stats` теперь отдают FORBIDDEN для V
 `tests/server/content-router.test.ts`, `tests/app/media-page.test.tsx` и
 `tests/unit/command-palette.test.tsx`.
 
+### 51. Онлайн-backup SQLite скриптом, а не копированием файла
+
+**Проблема.** `docs/DEPLOYMENT.md` предлагал `sqlite3 .backup` или остановку
+приложения, а `README.md` обещал backup/restore tooling. На хосте без
+`sqlite3` CLI копирование `verso.db` на живой WAL-БД даёт несогласованный
+снимок: страницы из `-wal` могут быть ещё не перенесены.
+
+**Решение.** `npm run db:backup` (`scripts/db-backup.ts`,
+`src/lib/db-backup.ts`) открывает БД только на чтение и вызывает
+`better-sqlite3` `.backup()` (страничный API SQLite) в
+`backups/verso-<UTC>.db`; `--out` меняет каталог. `DATABASE_URL` принимает
+только `file:`, относительный путь разрешается от cwd как у Prisma.
+`backups/` в `.gitignore`. Восстановление остаётся ручным: остановить
+приложение, заменить `.db`, удалить `-wal`/`-shm`, выполнить
+`npx prisma migrate deploy`.
+
+**Почему.** Тот же согласованный API, что рекомендует SQLite; не блокирует
+CMS, работает на Windows и Linux и не требует `sqlite3` CLI. Каталог с
+копиями не попадает в git по ошибке.
+
+**Цена.** Скрипт не архивирует uploads и не запускает `integrity_check`
+автоматически (команда проверки в документации). Покрыто
+`tests/unit/db-backup.test.ts`: копия живой WAL-БД читается, имя сортируется
+по времени, несуществующая БД даёт ошибку без файла-копии.
+

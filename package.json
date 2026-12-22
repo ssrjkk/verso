@@ -45,6 +45,7 @@
     "db:migrate:check": "prisma migrate diff --from-migrations prisma/migrations --to-schema prisma/schema.prisma --exit-code",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
+    "db:backup": "tsx scripts/db-backup.ts",
     "db:studio": "prisma studio",
     "admin:create": "tsx scripts/admin-create.ts",
     "preadmin:create": "prisma generate",

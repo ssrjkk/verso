@@ -157,7 +157,19 @@ SQLite в режиме WAL — это `.db` **плюс** `-wal` и `-shm` во �
 
 ### 5.1. БД: безопасный backup
 
-Вариант A — `sqlite3 .backup` (рекомендуется, не останавливает приложение):
+Вариант A — `npm run db:backup` из репозитория (онлайн, кроссплатформенно):
+
+```bash
+npm run db:backup                       # → backups/verso-<UTC>.db
+npm run db:backup -- --out /var/backups/verso
+```
+
+Скрипт открывает БД только на чтение и использует SQLite backup API
+(`better-sqlite3`), поэтому WAL учитывается, а приложение не останавливается.
+Каталог `backups/` в `.gitignore`. Проверьте копию: `sqlite3 <файл>
+"PRAGMA integrity_check;"` → `ok`.
+
+Вариант B — `sqlite3 .backup` (если Node-тулинга на хосте нет):
 
 ```bash
 mkdir -p /var/backups/verso
@@ -170,7 +182,7 @@ sqlite3 "/var/backups/verso/verso-$STAMP.db" "PRAGMA integrity_check;"
 `.backup` учитывает WAL и создаёт целостную копию. Проверка должна вернуть
 `ok`.
 
-Вариант B — остановка приложения:
+Вариант C — остановка приложения:
 
 ```bash
 systemctl stop verso
