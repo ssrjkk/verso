@@ -79,7 +79,8 @@ export const entryRouter = createTRPCRouter({
       return ctx.prisma.entry.findMany({
         where: {
           collectionId: input.collectionId,
-          status: input.status,
+          // VIEWER читает только опубликованное: черновики не покидают редакцию.
+          status: ctx.user.role === "VIEWER" ? "PUBLISHED" : input.status,
           ...(input.tagId ? { tags: { some: { tagId: input.tagId } } } : {}),
           ...(input.search
             ? { OR: [{ title: { contains: input.search } }, { slug: { contains: input.search } }] }
@@ -100,8 +101,11 @@ export const entryRouter = createTRPCRouter({
     }),
 
   get: protectedProcedure.input(z.object({ id: z.string() })).query(({ ctx, input }) =>
-    ctx.prisma.entry.findUnique({
-      where: { id: input.id },
+    ctx.prisma.entry.findFirst({
+      where: {
+        id: input.id,
+        ...(ctx.user.role === "VIEWER" ? { status: "PUBLISHED" } : {}),
+      },
       include: {
         collection: { select: { id: true, name: true, slug: true } },
         stage: { select: { id: true, name: true } },
@@ -592,7 +596,10 @@ export const entryRouter = createTRPCRouter({
     .input(z.object({ entryId: z.string() }))
     .query(({ ctx, input }) =>
       ctx.prisma.activityLog.findMany({
-        where: { entryId: input.entryId },
+        where: {
+          entryId: input.entryId,
+          ...(ctx.user.role === "VIEWER" ? { entry: { status: "PUBLISHED" } } : {}),
+        },
         orderBy: { createdAt: "desc" },
         take: 50,
         include: { user: { select: { id: true, name: true } } },

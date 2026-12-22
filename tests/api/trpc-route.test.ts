@@ -41,7 +41,7 @@ describe("GET/POST /api/trpc/[trpc]", () => {
     ]);
     expect(authApi.getSession).toHaveBeenCalledWith({ headers: expect.any(Headers) });
     expect(db.collection.findMany).toHaveBeenCalledWith({
-      include: { _count: { select: { entries: true } } },
+      include: { _count: { select: { entries: { where: { status: "PUBLISHED" } } } } },
       orderBy: { createdAt: "asc" },
       take: 2,
     });

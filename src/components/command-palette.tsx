@@ -5,6 +5,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboa
 import { useRouter } from "next/navigation";
 import { trpc } from "@/trpc/client";
 import { useDialogA11y } from "@/lib/dialog-a11y";
+import { useSession } from "@/lib/auth-client";
+import { can, roleOf } from "@/lib/client-roles";
 
 type PaletteItem = {
   kind: "Запись" | "Коллекция" | "Медиа";
@@ -69,9 +71,16 @@ function PaletteDialog({ onClose }: { onClose: () => void }) {
 
   // Три параллельных запроса, результаты объединяются
   const needle = q.trim();
+  const { data: session } = useSession();
+  const isEditor = can.edit(roleOf(session?.user as { role?: string } | undefined));
   const entriesQuery = trpc.entry.list.useQuery({ search: needle || undefined });
   const collectionsQuery = trpc.collection.list.useQuery();
-  const mediaQuery = trpc.media.list.useQuery({ search: needle || undefined });
+  // media.list — editorProcedure: у VIEWER запрос отключён, иначе палитра
+  // показывала бы ошибку доступа вместо результатов.
+  const mediaQuery = trpc.media.list.useQuery(
+    { search: needle || undefined },
+    { enabled: isEditor },
+  );
 
   const items: PaletteItem[] = useMemo(() => {
     const n = needle.toLowerCase();

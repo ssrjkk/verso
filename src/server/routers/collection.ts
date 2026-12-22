@@ -118,17 +118,33 @@ async function uniqueCollectionSlug(
 export const collectionRouter = createTRPCRouter({
   list: protectedProcedure
     .input(z.object({ limit: z.number().int().min(1).max(1000).optional() }).optional())
-    .query(({ ctx, input }) =>
-      ctx.prisma.collection.findMany({
+    .query(({ ctx, input }) => {
+      const take = input?.limit ?? 500;
+      // VIEWER видит только опубликованное, поэтому и счётчик коллекции
+      // не должен раскрывать число черновиков.
+      if (ctx.user.role === "VIEWER") {
+        return ctx.prisma.collection.findMany({
+          include: { _count: { select: { entries: { where: { status: "PUBLISHED" } } } } },
+          orderBy: { createdAt: "asc" },
+          take,
+        });
+      }
+      return ctx.prisma.collection.findMany({
         include: { _count: { select: { entries: true } } },
         orderBy: { createdAt: "asc" },
-        take: input?.limit ?? 500,
-      }),
-    ),
+        take,
+      });
+    }),
   get: protectedProcedure.input(z.object({ slug: z.string() })).query(({ ctx, input }) =>
     ctx.prisma.collection.findUnique({
       where: { slug: input.slug },
-      include: { entries: { take: 50, orderBy: { updatedAt: "desc" } } },
+      include: {
+        entries: {
+          take: 50,
+          orderBy: { updatedAt: "desc" },
+          ...(ctx.user.role === "VIEWER" ? { where: { status: "PUBLISHED" } } : {}),
+        },
+      },
     }),
   ),
   create: adminProcedure
@@ -203,6 +219,8 @@ export const collectionRouter = createTRPCRouter({
       }),
     )
     .query(async ({ ctx, input }) => {
+      // VIEWER экспортирует только опубликованное: CSV не должен уносить черновики.
+      const status = ctx.user.role === "VIEWER" ? "PUBLISHED" : input.status;
       const collection = await ctx.prisma.collection.findUnique({
         where: { id: input.collectionId },
         select: { schemaJson: true },
@@ -211,7 +229,7 @@ export const collectionRouter = createTRPCRouter({
       const entries = await ctx.prisma.entry.findMany({
         where: {
           collectionId: input.collectionId,
-          status: input.status,
+          status,
           ...(input.search
             ? { OR: [{ title: { contains: input.search } }, { slug: { contains: input.search } }] }
             : {}),

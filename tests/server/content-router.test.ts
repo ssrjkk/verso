@@ -165,10 +165,10 @@ beforeEach(() => {
 });
 
 describe("block router", () => {
-  it("list: по entryId и order asc", async () => {
+  it("list: по entryId и order asc, у VIEWER только опубликованная запись", async () => {
     await caller("VIEWER", db).block.list({ entryId: "e1" });
     expect(db.pageBlock.findMany).toHaveBeenCalledWith({
-      where: { entryId: "e1" },
+      where: { entryId: "e1", entry: { status: "PUBLISHED" } },
       orderBy: { order: "asc" },
     });
   });
@@ -229,7 +229,7 @@ describe("block router", () => {
 
 describe("workflow router", () => {
   it("stages: проекция карточки доски, без fieldsJson и schemaJson", async () => {
-    await caller("VIEWER", db).workflow.stages();
+    await caller("MANAGER", db).workflow.stages();
     expect(db.workflowStage.findMany).toHaveBeenCalledWith({
       orderBy: { order: "asc" },
       include: {
@@ -246,6 +246,17 @@ describe("workflow router", () => {
           },
         },
         _count: { select: { entries: true } },
+      },
+    });
+  });
+
+  it("stages: VIEWER видит только опубликованные карточки и их счётчик", async () => {
+    await caller("VIEWER", db).workflow.stages();
+    expect(db.workflowStage.findMany).toHaveBeenCalledWith({
+      orderBy: { order: "asc" },
+      include: {
+        entries: expect.objectContaining({ where: { status: "PUBLISHED" } }),
+        _count: { select: { entries: { where: { status: "PUBLISHED" } } } },
       },
     });
   });
@@ -292,8 +303,13 @@ describe("workflow router", () => {
 });
 
 describe("media router", () => {
+  it("VIEWER не читает медиатеку: list и stats — editorProcedure", async () => {
+    await expect(caller("VIEWER", db).media.list({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(caller("VIEWER", db).media.stats()).rejects.toMatchObject({ code: "FORBIDDEN" });
+  });
+
   it("list: дефолт take 200 без фильтров", async () => {
-    await caller("VIEWER", db).media.list({});
+    await caller("MANAGER", db).media.list({});
     expect(db.mediaAsset.findMany).toHaveBeenCalledWith({
       where: {},
       orderBy: { createdAt: "desc" },
@@ -302,7 +318,7 @@ describe("media router", () => {
   });
 
   it("list: folder=all игнорируется, search и limit применяются", async () => {
-    await caller("VIEWER", db).media.list({ folder: "all", search: "logo", limit: 5 });
+    await caller("MANAGER", db).media.list({ folder: "all", search: "logo", limit: 5 });
     expect(db.mediaAsset.findMany).toHaveBeenCalledWith({
       where: { filename: { contains: "logo" } },
       orderBy: { createdAt: "desc" },
@@ -311,7 +327,7 @@ describe("media router", () => {
   });
 
   it("list: конкретная папка фильтрует", async () => {
-    await caller("VIEWER", db).media.list({ folder: "blog" });
+    await caller("MANAGER", db).media.list({ folder: "blog" });
     expect(db.mediaAsset.findMany).toHaveBeenCalledWith({
       where: { folder: "blog" },
       orderBy: { createdAt: "desc" },
@@ -354,7 +370,7 @@ describe("media router", () => {
       { mimeType: "text/plain", _count: { _all: 1 } },
     ]);
     (db.mediaAsset.aggregate as MockFn).mockResolvedValue({ _sum: { sizeBytes: 150 } });
-    await expect(caller("VIEWER", db).media.stats()).resolves.toEqual({
+    await expect(caller("MANAGER", db).media.stats()).resolves.toEqual({
       total: 5,
       totalBytes: 150,
       image: 2,

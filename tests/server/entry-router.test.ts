@@ -23,6 +23,7 @@ function makeDb() {
     entry: {
       findMany: vi.fn(async () => []),
       findUnique: vi.fn(async () => null),
+      findFirst: vi.fn(async () => null),
       create: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
         id: "e1",
         ...data,
@@ -71,7 +72,7 @@ beforeEach(() => {
 
 describe("entry list/get", () => {
   it("list: все фильтры, поиск, лимит и include", async () => {
-    await caller("VIEWER", db).entry.list({
+    await caller("MANAGER", db).entry.list({
       collectionId: "c1",
       status: "DRAFT",
       tagId: "t1",
@@ -100,17 +101,17 @@ describe("entry list/get", () => {
     });
   });
 
-  it("list: без фильтров дефолтный лимит 200", async () => {
+  it("list: VIEWER получает только PUBLISHED, дефолтный лимит 200", async () => {
     await caller("VIEWER", db).entry.list({});
     expect(db.entry.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: {}, take: 200 }),
+      expect.objectContaining({ where: { status: "PUBLISHED" }, take: 200 }),
     );
   });
 
   it("get: блоки, теги, 20 ревизий и автор", async () => {
     await caller("VIEWER", db).entry.get({ id: "e1" });
-    expect(db.entry.findUnique).toHaveBeenCalledWith({
-      where: { id: "e1" },
+    expect(db.entry.findFirst).toHaveBeenCalledWith({
+      where: { id: "e1", status: "PUBLISHED" },
       include: {
         collection: { select: { id: true, name: true, slug: true } },
         stage: { select: { id: true, name: true } },
@@ -822,10 +823,10 @@ describe("entry.setTags", () => {
 });
 
 describe("entry activity", () => {
-  it("listActivity: последние 50 с автором", async () => {
+  it("listActivity: последние 50 с автором, у VIEWER только опубликованные", async () => {
     await caller("VIEWER", db).entry.listActivity({ entryId: "e1" });
     expect(db.activityLog.findMany).toHaveBeenCalledWith({
-      where: { entryId: "e1" },
+      where: { entryId: "e1", entry: { status: "PUBLISHED" } },
       orderBy: { createdAt: "desc" },
       take: 50,
       include: { user: { select: { id: true, name: true } } },

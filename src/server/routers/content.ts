@@ -35,7 +35,13 @@ const WebhookUrl = z
 
 export const blockRouter = createTRPCRouter({
   list: protectedProcedure.input(z.object({ entryId: z.string() })).query(({ ctx, input }) =>
-    ctx.prisma.pageBlock.findMany({ where: { entryId: input.entryId }, orderBy: { order: "asc" } }),
+    ctx.prisma.pageBlock.findMany({
+      where: {
+        entryId: input.entryId,
+        ...(ctx.user.role === "VIEWER" ? { entry: { status: "PUBLISHED" } } : {}),
+      },
+      orderBy: { order: "asc" },
+    }),
   ),
   upsertMany: editorProcedure
     .input(z.object({
@@ -137,10 +143,12 @@ const BOARD_ENTRY_LIMIT = 500;
 
 export const workflowRouter = createTRPCRouter({
   stages: protectedProcedure.query(async ({ ctx }) => {
+    const onlyPublished = ctx.user.role === "VIEWER";
     const stages = await ctx.prisma.workflowStage.findMany({
       orderBy: { order: "asc" },
       include: {
         entries: {
+          ...(onlyPublished ? { where: { status: "PUBLISHED" } } : {}),
           orderBy: { updatedAt: "desc" },
           take: BOARD_ENTRY_LIMIT + 1,
           select: {
@@ -152,7 +160,9 @@ export const workflowRouter = createTRPCRouter({
             collection: { select: { name: true } },
           },
         },
-        _count: { select: { entries: true } },
+        _count: {
+          select: { entries: onlyPublished ? { where: { status: "PUBLISHED" } } : true },
+        },
       },
     });
     return stages.map(({ entries, _count, ...stage }) => ({
@@ -171,7 +181,7 @@ export const workflowRouter = createTRPCRouter({
 });
 
 export const mediaRouter = createTRPCRouter({
-  list: protectedProcedure
+  list: editorProcedure
     .input(z.object({
       folder: z.string().optional(),
       search: z.string().optional(),
@@ -225,7 +235,7 @@ export const mediaRouter = createTRPCRouter({
       await Promise.all(assets.map((asset) => removeManagedUpload(asset.url)));
       return result;
     }),
-  stats: protectedProcedure.query(async ({ ctx }) => {
+  stats: editorProcedure.query(async ({ ctx }) => {
     // Не выгружаем все строки в память: считает SQLite, сюда приходят только
     // агрегаты (медиатека растёт вместе с загрузками).
     const [total, groups, bytes] = await Promise.all([

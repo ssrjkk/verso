@@ -27,7 +27,7 @@ export default function MediaPage() {
   const { data: session } = useSession();
   // /api/upload отбивает VIEWER (src/app/api/upload/route.ts:32-35),
   // media.updateAlt — editorProcedure, media.remove — adminProcedure
-  // (src/server/routers/content.ts:173-246).
+  // (src/server/routers/content.ts:183-256).
   const role = roleOf(session?.user as { role?: string } | undefined);
   const isEditor = can.edit(role);
   const isAdmin = can.admin(role);
@@ -42,11 +42,14 @@ export default function MediaPage() {
   const [pendingDelete, setPendingDelete] = useState<{ id: string; filename: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const listQuery = trpc.media.list.useQuery({
-    folder: folder === "all" ? undefined : folder,
-    search: deferredQ || undefined,
-  });
-  const { data: stats } = trpc.media.stats.useQuery();
+  const listQuery = trpc.media.list.useQuery(
+    {
+      folder: folder === "all" ? undefined : folder,
+      search: deferredQ || undefined,
+    },
+    { enabled: isEditor },
+  );
+  const { data: stats } = trpc.media.stats.useQuery(undefined, { enabled: isEditor });
   const items = useMemo(() => listQuery.data ?? [], [listQuery.data]);
   const updateAlt = trpc.media.updateAlt.useMutation({ onSuccess: () => utils.media.list.invalidate() });
   const remove = trpc.media.remove.useMutation({
@@ -61,6 +64,21 @@ export default function MediaPage() {
     if (type === "all") return items;
     return items.filter((m) => kindOf(m.mimeType) === type);
   }, [items, type]);
+
+  // Медиатека — внутренний склад редакции: VIEWER читает только опубликованные
+  // материалы через публичные страницы, а список файлов и статистика ему
+  // недоступны (media.list/stats — editorProcedure).
+  if (!isEditor) {
+    return (
+      <div className="flex flex-col gap-4">
+        <h1 className="font-display text-2xl font-extrabold">Медиатека</h1>
+        <p className="rounded-sm border p-4 text-sm opacity-70">
+          Медиатека доступна редакторам (MANAGER/ADMIN). Роль VIEWER видит только
+          опубликованные материалы на публичных страницах.
+        </p>
+      </div>
+    );
+  }
 
   async function handleFiles(files: FileList | null) {
     if (!files?.length) return;
@@ -89,8 +107,7 @@ export default function MediaPage() {
     <div className="flex flex-col gap-4">
       <h1 className="font-display text-2xl font-extrabold">Медиатека</h1>
 
-      {isEditor ? (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2 text-sm">
           <div className="flex flex-col gap-1">
             <label htmlFor="media-upload" className="text-xs font-semibold uppercase opacity-60">
               Загрузить файлы
@@ -138,12 +155,6 @@ export default function MediaPage() {
             {uploading ? "Загрузка…" : "max 10MB · image/pdf/video"}
           </span>
         </div>
-      ) : (
-        <p className="text-sm opacity-60">
-          Загружать файлы и править alt-текст может редактор — вы видите библиотеку только
-          для чтения.
-        </p>
-      )}
       {error && (
         <div
           role="alert"
@@ -252,8 +263,6 @@ export default function MediaPage() {
                 key={m.id + m.altText}
                 placeholder="alt-текст…"
                 aria-label={`Alt-текст для ${m.filename}`}
-                disabled={!isEditor}
-                title={isEditor ? undefined : "Alt-текст правит редактор"}
                 onBlur={(e) => e.target.value !== m.altText && updateAlt.mutate({ id: m.id, altText: e.target.value })}
                 className="w-full rounded border bg-transparent px-2 py-1 text-xs disabled:opacity-60"
               />

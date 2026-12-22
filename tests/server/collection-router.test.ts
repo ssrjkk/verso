@@ -33,9 +33,18 @@ beforeEach(() => {
 
 describe("collection list/get", () => {
   it("list: count записей, createdAt asc, дефолтный лимит 500", async () => {
-    await caller("VIEWER", db).collection.list();
+    await caller("MANAGER", db).collection.list();
     expect(db.collection.findMany).toHaveBeenCalledWith({
       include: { _count: { select: { entries: true } } },
+      orderBy: { createdAt: "asc" },
+      take: 500,
+    });
+  });
+
+  it("list: VIEWER считает только опубликованные записи", async () => {
+    await caller("VIEWER", db).collection.list();
+    expect(db.collection.findMany).toHaveBeenCalledWith({
+      include: { _count: { select: { entries: { where: { status: "PUBLISHED" } } } } },
       orderBy: { createdAt: "asc" },
       take: 500,
     });
@@ -46,11 +55,17 @@ describe("collection list/get", () => {
     expect(db.collection.findMany).toHaveBeenCalledWith(expect.objectContaining({ take: 10 }));
   });
 
-  it("get: slug + последние 50 записей", async () => {
+  it("get: slug + последние 50 записей, у VIEWER только опубликованные", async () => {
     await caller("VIEWER", db).collection.get({ slug: "posts" });
     expect(db.collection.findUnique).toHaveBeenCalledWith({
       where: { slug: "posts" },
-      include: { entries: { take: 50, orderBy: { updatedAt: "desc" } } },
+      include: {
+        entries: {
+          take: 50,
+          orderBy: { updatedAt: "desc" },
+          where: { status: "PUBLISHED" },
+        },
+      },
     });
   });
 });
@@ -215,10 +230,10 @@ describe("collection exportCsv", () => {
     );
   });
 
-  it("без поиска не добавляет OR", async () => {
+  it("без поиска не добавляет OR, VIEWER получает только PUBLISHED", async () => {
     await caller("VIEWER", db).collection.exportCsv({ collectionId: "c1" });
     expect(db.entry.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { collectionId: "c1", status: undefined } }),
+      expect.objectContaining({ where: { collectionId: "c1", status: "PUBLISHED" } }),
     );
   });
 

@@ -16,7 +16,7 @@ export default function SeoPage() {
   const { data: session } = useSession();
   // seo.redirects — protectedProcedure, upsertRedirect/toggleRedirect —
   // editorProcedure, removeRedirect — adminProcedure
-  // (src/server/routers/content.ts:248-301).
+  // (src/server/routers/content.ts:258-311).
   const role = roleOf(session?.user as { role?: string } | undefined);
   const isEditor = can.edit(role);
   const isAdmin = can.admin(role);

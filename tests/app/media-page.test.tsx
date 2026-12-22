@@ -70,25 +70,19 @@ afterEach(() => {
 });
 
 describe("медиатека: роли", () => {
-  it("наблюдатель видит библиотеку, но не органы управления", () => {
-    // /api/upload отвечает 403 для VIEWER (api/upload/route.ts:32-35),
-    // media.updateAlt — editorProcedure, media.remove — adminProcedure.
+  it("наблюдатель не видит медиатеку: только пояснение", () => {
     asUser(VIEWER);
     render(<MediaPage />);
-    expect(screen.getByText(/видите библиотеку только для чтения/)).toBeTruthy();
+    expect(screen.getByText(/Медиатека доступна редакторам/)).toBeTruthy();
     expect(screen.queryByLabelText("Загрузить файлы")).toBeNull();
-    expect(screen.queryByLabelText("Alt-текст для загрузки")).toBeNull();
+    expect(screen.queryByLabelText(ALT_IMG)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Удалить/ })).toBeNull();
-    const alt = screen.getByLabelText(ALT_IMG) as HTMLInputElement;
-    expect(alt.hasAttribute("disabled")).toBe(true);
-    expect(alt.getAttribute("title")).toBe("Alt-текст правит редактор");
-    expect(alt.value).toBe("Обложка выпуска");
   });
 
   it("редактор правит alt и грузит, но не удаляет", () => {
     asUser(MANAGER);
     render(<MediaPage />);
-    expect(screen.queryByText(/только для чтения/)).toBeNull();
+    expect(screen.queryByText(/доступна редакторам/)).toBeNull();
     expect((screen.getByLabelText("Загрузить файлы") as HTMLInputElement).disabled).toBe(false);
     expect(screen.getByLabelText(ALT_IMG).hasAttribute("disabled")).toBe(false);
     expect(screen.queryByRole("button", { name: /^Удалить/ })).toBeNull();
@@ -163,16 +157,16 @@ describe("медиатека: фильтры", () => {
   it("папка уходит в запрос, «Все папки» — undefined", () => {
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "blog" } });
-    expect(queryArgs("media.list")).toEqual([{ folder: "blog", search: undefined }]);
+    expect(queryArgs("media.list")?.[0]).toEqual({ folder: "blog", search: undefined });
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "all" } });
-    expect(queryArgs("media.list")).toEqual([{ folder: undefined, search: undefined }]);
+    expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: undefined });
   });
 
   it("поиск уходит на сервер как search", async () => {
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Поиск"), { target: { value: "otchet" } });
     await waitFor(() =>
-      expect(queryArgs("media.list")).toEqual([{ folder: undefined, search: "otchet" }]),
+      expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: "otchet" }),
     );
   });
 });

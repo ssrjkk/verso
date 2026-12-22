@@ -28,7 +28,8 @@ delivery. The full Russian documentation is in [README.ru.md](README.ru.md).
 - Transactional webhook outbox with retries and SSRF-safe delivery.
 - Prometheus metrics at `GET /api/metrics` (cron secret), structured JSON
   server logs, and a TTL cache for SEO redirect lookups.
-- ADMIN, MANAGER and VIEWER roles with last-admin protection.
+- ADMIN, MANAGER and VIEWER roles with last-admin protection; VIEWER reads
+  published content only (drafts, history and the media library are for editors).
 
 ## Quick start
 

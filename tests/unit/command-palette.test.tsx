@@ -9,6 +9,9 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: mocks.push, replace: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
 }));
 vi.mock("@/trpc/client", () => import("../helpers/trpc-mock").then((m) => ({ trpc: m.trpc })));
+vi.mock("@/lib/auth-client", () => ({
+  useSession: () => ({ data: { user: { id: "u1", role: "ADMIN" } }, isPending: false }),
+}));
 
 import { resetTrpcMock, setQuery } from "../helpers/trpc-mock";
 import { CommandPalette } from "@/components/command-palette";

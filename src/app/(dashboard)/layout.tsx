@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
+import { can, roleOf } from "@/lib/client-roles";
 import { CommandPalette } from "@/components/command-palette";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UserMenu } from "@/components/user-menu";
@@ -22,6 +23,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, isPending } = useSession();
+  const isEditor = can.edit(roleOf(session?.user as { role?: string } | undefined));
+  // Медиатека — editorProcedure: у VIEWER ссылка вела бы на экран без доступа.
+  const nav = NAV.filter((item) => item.href !== "/media" || isEditor);
 
   useEffect(() => {
     if (!isPending && !session) router.replace("/sign-in");
@@ -69,7 +73,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             Рабочее пространство
           </p>
           <div className="flex gap-1 overflow-x-auto pb-1 md:flex-col md:overflow-visible md:pb-0">
-            {NAV.map((n) => {
+            {nav.map((n) => {
               const isActive = pathname === n.href || pathname?.startsWith(n.href + "/");
               return (
                 <Link
