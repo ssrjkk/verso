@@ -87,7 +87,9 @@ disappearing from the summary is a failure.
 - `POST /api/cron/publish-due` publishes due entries — up to 200 per call, with
   `published`, `remaining` and `ids` in the response, so a monitor can see that
   a backlog is still draining. The next tick takes the rest.
-- `POST /api/cron/webhooks` drains pending outbox deliveries.
+- `POST /api/cron/webhooks` drains pending outbox deliveries and prunes
+  terminal ones; with `FORM_SUBMISSION_RETENTION_DAYS` set it also prunes
+  public form submissions older than that many days (`submissionsPruned`).
 - `GET /api/metrics` returns Prometheus text metrics (entries by status,
   webhook deliveries and overdue age, submissions, media count/bytes, uptime)
   behind the same `Authorization: Bearer ${CRON_SECRET}`; `503` without a

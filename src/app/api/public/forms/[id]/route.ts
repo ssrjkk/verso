@@ -255,7 +255,7 @@ export async function POST(
       return created;
     });
 
-    // 60-секундный тик (`src/instrumentation.ts:49`) не даёт гарантии «меньше
+    // 60-секундный тик (`src/instrumentation.ts:65`) не даёт гарантии «меньше
     // пяти секунд» — только этот вызов после коммита.
     kickWebhookDrain(prisma);
 

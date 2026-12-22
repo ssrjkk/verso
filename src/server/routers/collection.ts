@@ -296,7 +296,14 @@ export const collectionRouter = createTRPCRouter({
       const hasCustomColumns = fieldColumns.length > 0;
 
       // authorId приходит от клиента: несуществующий автор — это 404,
-      // а не P2003/500 на вставке.
+      // а не P2003/500 на вставке. Указать другого автора может только ADMIN:
+      // редактор не должен записывать импорт на чужое имя.
+      if (input.authorId && input.authorId !== ctx.user.id && ctx.user.role !== "ADMIN") {
+        throw new TRPCError({
+          code: "FORBIDDEN",
+          message: "Назначать автора импорта может только администратор",
+        });
+      }
       if (input.authorId) {
         const author = await ctx.prisma.user.findUnique({
           where: { id: input.authorId },

@@ -813,6 +813,13 @@ describe("entry.setTags", () => {
     expect(hooks.kickWebhookDrain).not.toHaveBeenCalled();
   });
 
+  it("setTags: имя тега длиннее 100 символов отклоняется до транзакции", async () => {
+    await expect(
+      caller("MANAGER", db).entry.setTags({ entryId: "e1", tags: ["x".repeat(101)] }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
   it("несуществующая запись -> NOT_FOUND до записи тегов", async () => {
     await expect(
       caller("MANAGER", db).entry.setTags({ entryId: "nope", tags: ["a"] }),
@@ -842,5 +849,22 @@ describe("entry activity", () => {
     expect(db.activityLog.create).toHaveBeenCalledWith({
       data: { entryId: "e1", userId: "u-MANAGER", action: "COMMENT", comment: "Готово" },
     });
+  });
+
+  it("addActivity: потолки на действие и комментарий", async () => {
+    await expect(
+      caller("MANAGER", db).entry.addActivity({
+        entryId: "e1",
+        action: "X".repeat(51),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(
+      caller("MANAGER", db).entry.addActivity({
+        entryId: "e1",
+        action: "COMMENT",
+        comment: "x".repeat(1001),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.activityLog.create).not.toHaveBeenCalled();
   });
 });

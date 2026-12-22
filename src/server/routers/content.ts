@@ -223,7 +223,7 @@ export const mediaRouter = createTRPCRouter({
     return { ok: true };
   }),
   deleteMany: adminProcedure
-    .input(z.object({ ids: z.array(z.string()).min(1) }))
+    .input(z.object({ ids: z.array(z.string()).min(1).max(500) }))
     .mutation(async ({ ctx, input }) => {
       // Сначала читаем URL, потом удаляем строки: после deleteMany узнать
       // пути уже неоткуда, и файлы остались бы навсегда.

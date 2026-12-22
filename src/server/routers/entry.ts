@@ -521,8 +521,15 @@ export const entryRouter = createTRPCRouter({
   }),
 
   // Перезапись тегов записи: upsert по имени + пересоздание связей EntryTag.
+  // Потолки на массив и имя не дают записать гигантскую строку тега в Tag.name
+  // (в запрос уходит только первые 20 имён, но длина каждого не ограничивалась).
   setTags: editorProcedure
-    .input(z.object({ entryId: z.string(), tags: z.array(z.string()) }))
+    .input(
+      z.object({
+        entryId: z.string(),
+        tags: z.array(z.string().max(100, "Тег: не длиннее 100 символов")).max(200),
+      }),
+    )
     .mutation(async ({ ctx, input }) => {
       const names = [...new Set(input.tags.map((t) => t.trim()).filter(Boolean))].slice(0, 20);
       // Upsert тегов + пересоздание связей — атомарно: сбой посередине
@@ -606,8 +613,16 @@ export const entryRouter = createTRPCRouter({
       }),
     ),
 
+  // Свободная заметка в ленту: потолки как у описания задачи, чтобы через
+  // комментарий нельзя было накапливать мегабайты в ActivityLog.
   addActivity: editorProcedure
-    .input(z.object({ entryId: z.string(), action: z.string().min(1), comment: z.string().optional() }))
+    .input(
+      z.object({
+        entryId: z.string(),
+        action: z.string().min(1).max(50),
+        comment: z.string().max(1000).optional(),
+      }),
+    )
     .mutation(({ ctx, input }) =>
       ctx.prisma.activityLog.create({
         data: { entryId: input.entryId, userId: ctx.user.id, action: input.action, comment: input.comment },

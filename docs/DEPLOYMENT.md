@@ -65,6 +65,7 @@ SMB) для SQLite не подходят — WAL требует корректн
 | `WEBHOOK_LEASE_MS` | Lease для `DELIVERING`, после которого зависшая доставка снова доступна. По умолчанию `900000` |
 | `WEBHOOK_DRAIN_BATCH` | Сколько доставок разбирать за один drain. По умолчанию `50` |
 | `WEBHOOK_RETENTION_DAYS` | Сколько дней хранить терминальные доставки. По умолчанию `30`; `0` — бессрочно |
+| `FORM_SUBMISSION_RETENTION_DAYS` | Сколько дней хранить публичные заявки (`Submission`). По умолчанию `0` — бессрочно; положительное число включает очистку при тике или `/api/cron/webhooks` |
 | `AUTH_RATELIMIT=off` | **Только throwaway/e2e.** В production не ставить |
 | `ALLOW_SIGNUP` | Публичная регистрация. По умолчанию закрыта (403 на `sign-up` до вставки строки); `true`/`1` открывает, новый пользователь всегда `VIEWER`. Bootstrap-админ — `npm run admin:create` |
 | `VERSO_TEST_HARNESS=1` | **Только e2e.** В production не ставить |
@@ -305,7 +306,7 @@ backup + retention 7–30 дней; для активной редакции —
   с `msg`; в production из `err` попадают только `name`/`message`/`code`, без
   стека. `info`/`debug` идут в `stdout` тем же форматом.
 - Ответ cron вебхуков: `200` и счётчики
-  `{claimed, delivered, retried, failed, pruned}`. Растущий `retried`/`failed`
+  `{claimed, delivered, retried, failed, pruned, submissionsPruned}`. Растущий `retried`/`failed`
   — проблема получателя или его доступности.
 - Outbox: смотрите количество `PENDING`/`DELIVERING` и самые старые
   `nextAttemptAt`:

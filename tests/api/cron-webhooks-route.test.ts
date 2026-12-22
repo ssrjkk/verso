@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 const lib = vi.hoisted(() => ({
   drain: vi.fn(),
   prune: vi.fn(),
+  submissions: vi.fn(),
   prisma: { marker: "prisma" },
 }));
 
@@ -11,6 +12,9 @@ vi.mock("@/lib/prisma", () => ({ prisma: lib.prisma }));
 vi.mock("@/lib/webhook-outbox", () => ({
   drainWebhookDeliveries: lib.drain,
   maybePruneWebhookDeliveries: lib.prune,
+}));
+vi.mock("@/lib/submission-retention", () => ({
+  maybePruneSubmissions: lib.submissions,
 }));
 
 import { POST } from "@/app/api/cron/webhooks/route";
@@ -29,6 +33,7 @@ beforeEach(() => {
   process.env.CRON_SECRET = "s3cr3t";
   lib.drain.mockResolvedValue({ claimed: 3, delivered: 2, retried: 1, failed: 0 });
   lib.prune.mockResolvedValue(4);
+  lib.submissions.mockResolvedValue(0);
 });
 
 afterEach(() => {
@@ -61,9 +66,11 @@ describe("POST /api/cron/webhooks", () => {
       retried: 1,
       failed: 0,
       pruned: 4,
+      submissionsPruned: 0,
     });
     expect(lib.drain).toHaveBeenCalledWith(lib.prisma);
     expect(lib.prune).toHaveBeenCalledWith(lib.prisma);
+    expect(lib.submissions).toHaveBeenCalledWith(lib.prisma);
   });
 
   it("ошибка drain не маскируется и не запускает prune", async () => {

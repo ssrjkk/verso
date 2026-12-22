@@ -358,6 +358,12 @@ describe("media router", () => {
     });
     await caller("ADMIN", db).media.deleteMany({ ids: ["m1", "m2"] });
     expect(db.mediaAsset.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["m1", "m2"] } } });
+
+    await expect(
+      caller("ADMIN", db).media.deleteMany({
+        ids: Array.from({ length: 501 }, (_, i) => `m${i}`),
+      }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
   });
 
   it("stats: считает total, байты и типы агрегатами SQLite", async () => {

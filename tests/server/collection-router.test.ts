@@ -311,8 +311,8 @@ describe("collection importCsv", () => {
     });
   });
 
-  it("authorId проверяется и переопределяет автора", async () => {
-    await caller("MANAGER", db).collection.importCsv({
+  it("authorId проверяется и переопределяет автора (ADMIN)", async () => {
+    await caller("ADMIN", db).collection.importCsv({
       collectionId: "c1",
       csv: "title\nT",
       authorId: "author-x",
@@ -326,10 +326,30 @@ describe("collection importCsv", () => {
     });
   });
 
+  it("MANAGER не может записать импорт на чужое авторство, но свой id разрешён", async () => {
+    await expect(
+      caller("MANAGER", db).collection.importCsv({
+        collectionId: "c1",
+        csv: "title\nT",
+        authorId: "author-x",
+      }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(db.entry.create).not.toHaveBeenCalled();
+
+    await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: "title\nT",
+      authorId: "u-MANAGER",
+    });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ authorId: "u-MANAGER" }),
+    });
+  });
+
   it("несуществующий authorId -> NOT_FOUND без записи", async () => {
     (db.user.findUnique as MockFn).mockResolvedValue(null);
     await expect(
-      caller("MANAGER", db).collection.importCsv({
+      caller("ADMIN", db).collection.importCsv({
         collectionId: "c1",
         csv: "title\nT",
         authorId: "ghost",

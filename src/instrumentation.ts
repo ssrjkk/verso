@@ -1,4 +1,5 @@
 import { logError, logWarn, serializeError } from "@/lib/log";
+import { maybePruneSubmissions } from "@/lib/submission-retention";
 
 /**
  * Server startup hooks: опциональная публикация по расписанию и доставка
@@ -71,6 +72,7 @@ export function register() {
         await drainWebhookDeliveries(prisma);
         // Терминальные доставки не копятся вечно; внутри — не чаще 6 часов.
         await maybePruneWebhookDeliveries(prisma);
+        await maybePruneSubmissions(prisma);
       } catch (e) {
         // Недоставленный вебхук остаётся в outbox и будет повторён.
         logError("[instrumentation] webhook drain tick failed", { err: serializeError(e) });

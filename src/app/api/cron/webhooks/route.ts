@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { cronAuthorized } from "@/lib/cron-auth";
 import { drainWebhookDeliveries, maybePruneWebhookDeliveries } from "@/lib/webhook-outbox";
+import { maybePruneSubmissions } from "@/lib/submission-retention";
 
 /**
  * POST /api/cron/webhooks — добить созревшие доставки outbox.
@@ -21,5 +22,8 @@ export async function POST(req: NextRequest) {
   }
   const result = await drainWebhookDeliveries(prisma);
   const pruned = await maybePruneWebhookDeliveries(prisma);
-  return NextResponse.json({ ...result, pruned });
+  // Retention заявок выключен по умолчанию; при заданном
+  // FORM_SUBMISSION_RETENTION_DAYS чистится с тем же троттлингом 6 часов.
+  const submissionsPruned = await maybePruneSubmissions(prisma);
+  return NextResponse.json({ ...result, pruned, submissionsPruned });
 }
