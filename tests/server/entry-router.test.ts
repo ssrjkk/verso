@@ -316,6 +316,12 @@ describe("entry.update", () => {
 
   it("scheduledFor парсится, changeNote и version count+1", async () => {
     (db.revision.count as MockFn).mockResolvedValue(4);
+    // Теги в снимке ревизии: имена берутся из relation'а, а не из сырого поля.
+    (db.entry.update as MockFn).mockResolvedValueOnce({
+      id: "e1",
+      status: "DRAFT",
+      tags: [{ tag: { name: "release" } }, { tag: null }],
+    });
     const scheduledFor = "2027-02-03T04:05:06.000Z";
     await caller("MANAGER", db).entry.update({
       id: "e1",
@@ -330,7 +336,11 @@ describe("entry.update", () => {
       include: { blocks: true, tags: { include: { tag: true } } },
     });
     expect(db.revision.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ version: 5, changeNote: "План" }),
+      data: expect.objectContaining({
+        version: 5,
+        changeNote: "План",
+        snapshotJson: expect.stringContaining('"tags":["release"]'),
+      }),
     });
   });
 
@@ -470,6 +480,19 @@ describe("entry.moveStage", () => {
     expect(hooks.kickWebhookDrain).not.toHaveBeenCalled();
   });
 
+  it("этап с неизвестным targetState -> BAD_REQUEST до записи", async () => {
+    (db.workflowStage.findUnique as MockFn).mockResolvedValue({
+      id: "s1",
+      name: "Мусор",
+      targetState: "DELETED",
+    });
+
+    await expect(
+      caller("MANAGER", db).entry.moveStage({ entryId: "e1", stageId: "s1" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.entry.update).not.toHaveBeenCalled();
+  });
+
   it("повторный переход в PUBLISHED не двигает дату и не дублирует вебхук", async () => {
     const publishedAt = new Date("2026-01-01T00:00:00.000Z");
     (db.workflowStage.findUnique as MockFn).mockResolvedValue({
@@ -573,6 +596,98 @@ describe("entry.restoreRevision", () => {
     expect(data.ogImageUrl).toBeNull();
     expect(data.canonicalUrl).toBe("https://site.test/a?v=1");
   });
+
+  it("восстанавливает скаляры, даты, этап и теги снимка", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r1",
+      entryId: "e1",
+      version: 4,
+      snapshotJson: JSON.stringify({
+        entry: {
+          title: "Full",
+          excerpt: null,
+          seoTitle: "SEO",
+          seoDescription: null,
+          noIndex: true,
+          status: "PUBLISHED",
+          stageId: "s9",
+          scheduledFor: "2026-02-01T10:00:00.000Z",
+          publishedAt: "2026-01-01T00:00:00.000Z",
+        },
+        blocks: [],
+        tags: ["alpha", " alpha ", "", "beta"],
+      }),
+    });
+    (db.revision.count as MockFn).mockResolvedValue(1);
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "cur" });
+    (db.workflowStage.findUnique as MockFn).mockResolvedValue({ id: "s9" });
+    (db.tag.findMany as MockFn).mockResolvedValue([
+      { id: "t1", name: "alpha" },
+      { id: "t2", name: "beta" },
+    ]);
+
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" });
+
+    const data = (db.entry.update as MockFn).mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+    expect(data).toMatchObject({
+      title: "Full",
+      excerpt: null,
+      seoTitle: "SEO",
+      seoDescription: null,
+      noIndex: true,
+      status: "PUBLISHED",
+      stageId: "s9",
+      scheduledFor: new Date("2026-02-01T10:00:00.000Z"),
+      publishedAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+    // Дубли и пустые имена схлопываются до upsert'а.
+    expect(db.tag.upsert).toHaveBeenCalledTimes(2);
+    expect(db.entryTag.createMany).toHaveBeenCalledWith({
+      data: [
+        { entryId: "e1", tagId: "t1" },
+        { entryId: "e1", tagId: "t2" },
+      ],
+    });
+  });
+
+  it("откат переживает удалённый этап, очищает даты и не трогает теги без снимка", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r2",
+      entryId: "e1",
+      version: 1,
+      snapshotJson: JSON.stringify({
+        entry: { stageId: "gone", scheduledFor: null, publishedAt: null },
+        blocks: [],
+        tags: [],
+      }),
+    });
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "cur" });
+    (db.workflowStage.findUnique as MockFn).mockResolvedValue(null);
+
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r2" });
+
+    const data = (db.entry.update as MockFn).mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+    expect(data.stageId).toBeUndefined();
+    expect(data.scheduledFor).toBeNull();
+    expect(data.publishedAt).toBeNull();
+    expect(db.tag.upsert).not.toHaveBeenCalled();
+    expect(db.tag.findMany).not.toHaveBeenCalled();
+  });
+
+  it("снимок без этапа очищает stageId", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r3",
+      entryId: "e1",
+      version: 1,
+      snapshotJson: JSON.stringify({ entry: { stageId: null }, blocks: [] }),
+    });
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "cur" });
+
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r3" });
+
+    const data = (db.entry.update as MockFn).mock.calls.at(-1)?.[0]?.data as Record<string, unknown>;
+    expect(data.stageId).toBeNull();
+  });
 });
 
 describe("entry.publish/remove", () => {
@@ -585,6 +700,12 @@ describe("entry.publish/remove", () => {
   it("publish: статус, publishedAt, ревизия, activity и вебхук", async () => {
     (db.entry.findUnique as MockFn).mockResolvedValue({ id: "e1", status: "DRAFT" });
     (db.revision.count as MockFn).mockResolvedValue(2);
+    (db.entry.update as MockFn).mockResolvedValueOnce({
+      id: "e1",
+      status: "PUBLISHED",
+      blocks: [],
+      tags: [{ tag: { name: "news" } }],
+    });
     await caller("MANAGER", db).entry.publish({ id: "e1" });
     expect(db.entry.update).toHaveBeenCalledWith({
       where: { id: "e1" },
@@ -597,6 +718,7 @@ describe("entry.publish/remove", () => {
         version: 3,
         changeNote: "Публикация",
         authorId: "u-MANAGER",
+        snapshotJson: expect.stringContaining('"tags":["news"]'),
       }),
     });
     expect(db.activityLog.create).toHaveBeenCalledWith({
@@ -636,7 +758,14 @@ describe("entry.setTags", () => {
   it("trim, dedupe, лимит 20 и пересоздание связей", async () => {
     const names = Array.from({ length: 25 }, (_, i) => `tag-${i}`);
     (db.tag.findMany as MockFn).mockResolvedValue(names.slice(0, 20).map((name, i) => ({ id: `t${i}`, name })));
-    (db.entry.findUnique as MockFn).mockResolvedValue({ id: "e1", tags: [] });
+    (db.entry.findUnique as MockFn).mockResolvedValue({
+      id: "e1",
+      tags: [{ tag: { name: "old" } }],
+    });
+    (db.entry.update as MockFn).mockResolvedValueOnce({
+      id: "e1",
+      tags: [{ tag: { name: "a" } }],
+    });
 
     await caller("MANAGER", db).entry.setTags({
       entryId: "e1",

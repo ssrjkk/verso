@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   deliverWebhook,
   isPrivateIp,
   resolveTarget,
   sendWebhook,
+  testWebhook,
   validateWebhookUrl,
 } from "@/lib/webhook";
 
@@ -120,6 +121,23 @@ describe("SSRF-защита резолва", () => {
     await expect(resolveTarget("[::1]")).rejects.toThrow(/Заблокирован приватный адрес/);
     await expect(resolveTarget("[::ffff:127.0.0.1]")).rejects.toThrow(/Заблокирован приватный адрес/);
   });
+
+  it("числовой IPv4 нормализуется и публичный адрес пропускается", async () => {
+    // 134744072 === 8.8.8.8: числовая форма не должна обходить проверку,
+    // но и не должна блокироваться только за нестандартную запись.
+    await expect(resolveTarget("134744072")).resolves.toEqual({
+      address: "8.8.8.8",
+      family: 4,
+    });
+  });
+
+  it("hostname резолвится в запись из DNS-ответа", async () => {
+    // localhost резолвится локально, без сети; разрешаем приватные адреса,
+    // чтобы проверить именно выбор записи из ответа.
+    const target = await resolveTarget("localhost", true);
+    expect(isPrivateIp(target.address)).toBe(true);
+    expect([4, 6]).toContain(target.family);
+  });
 });
 
 describe("доставка", () => {
@@ -194,5 +212,68 @@ describe("доставка", () => {
     );
     expect(result).toEqual({ ok: true, status: 200 });
     expect(hits).toBe(3);
+  });
+
+  it("testWebhook не падает, если lastStatus не записался", async () => {
+    process.env.WEBHOOK_ALLOW_PRIVATE = "1";
+    const { port } = await listen((req, res) => {
+      req.resume();
+      res.statusCode = 204;
+      res.end();
+    });
+    const update = vi.fn(async () => {
+      throw new Error("db down");
+    });
+
+    const result = await testWebhook(
+      { webhookEndpoint: { update } } as never,
+      { id: "w1", url: `http://127.0.0.1:${port}/hook`, secret: "s", name: "hook" },
+    );
+
+    expect(update).toHaveBeenCalledWith({
+      where: { id: "w1" },
+      data: { lastStatus: "204", lastDeliveryAt: expect.any(Date) },
+    });
+    expect(result).toEqual({ ok: true, status: 204 });
+  });
+});
+
+describe("production guard", () => {
+  it("WEBHOOK_ALLOW_PRIVATE=1 валит импорт в production, кроме харнесса и сборки", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const savedEnv = {
+      nodeEnv: env.NODE_ENV,
+      allowPrivate: env.WEBHOOK_ALLOW_PRIVATE,
+      harness: env.VERSO_TEST_HARNESS,
+      phase: env.NEXT_PHASE,
+    };
+    try {
+      env.NODE_ENV = "production";
+      env.WEBHOOK_ALLOW_PRIVATE = "1";
+      delete env.VERSO_TEST_HARNESS;
+      delete env.NEXT_PHASE;
+
+      vi.resetModules();
+      await expect(import("@/lib/webhook")).rejects.toThrow(/WEBHOOK_ALLOW_PRIVATE/);
+
+      env.VERSO_TEST_HARNESS = "1";
+      vi.resetModules();
+      await expect(import("@/lib/webhook")).resolves.toBeTruthy();
+
+      delete env.VERSO_TEST_HARNESS;
+      env.NEXT_PHASE = "phase-production-build";
+      vi.resetModules();
+      await expect(import("@/lib/webhook")).resolves.toBeTruthy();
+    } finally {
+      if (savedEnv.nodeEnv === undefined) delete env.NODE_ENV;
+      else env.NODE_ENV = savedEnv.nodeEnv;
+      if (savedEnv.allowPrivate === undefined) delete env.WEBHOOK_ALLOW_PRIVATE;
+      else env.WEBHOOK_ALLOW_PRIVATE = savedEnv.allowPrivate;
+      if (savedEnv.harness === undefined) delete env.VERSO_TEST_HARNESS;
+      else env.VERSO_TEST_HARNESS = savedEnv.harness;
+      if (savedEnv.phase === undefined) delete env.NEXT_PHASE;
+      else env.NEXT_PHASE = savedEnv.phase;
+      vi.resetModules();
+    }
   });
 });

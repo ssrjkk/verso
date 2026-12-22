@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -270,6 +270,47 @@ describe("webhook outbox", () => {
       attempts: 0,
       error: "Endpoint disabled",
     });
+  });
+
+  it("битый payloadJson не роняет drain: ошибка разбора уходит в retry", async () => {
+    const port = await echoServer([200]);
+    const endpoint = await createEndpoint({ port });
+    await prisma.webhookDelivery.create({
+      data: {
+        endpointId: endpoint.id,
+        event: "entry.published",
+        payloadJson: "{not-json",
+        status: "PENDING",
+        nextAttemptAt: new Date(0),
+      },
+    });
+
+    const result = await drainWebhookDeliveries(prisma, {
+      now: new Date(Date.now() + 60_000),
+      baseBackoffMs: 1000,
+    });
+
+    expect(result).toEqual({ claimed: 1, delivered: 0, retried: 1, failed: 0 });
+    const row = await prisma.webhookDelivery.findFirst();
+    expect(row?.status).toBe("PENDING");
+    expect(row?.error).toContain("JSON");
+    expect(hits).toHaveLength(0);
+  });
+
+  it("ошибка записи lastStatus не отменяет уже доставленное", async () => {
+    const port = await echoServer([200]);
+    await createEndpoint({ port });
+    await enqueueWebhooks(prisma, "entry.published", { id: "e1" });
+    const spy = vi
+      .spyOn(prisma.webhookEndpoint, "update")
+      .mockRejectedValueOnce(new Error("db down"));
+
+    const result = await drainWebhookDeliveries(prisma, { now: new Date(Date.now() + 60_000) });
+    spy.mockRestore();
+
+    expect(result).toEqual({ claimed: 1, delivered: 1, retried: 0, failed: 0 });
+    expect((await prisma.webhookDelivery.findFirst())?.status).toBe("DELIVERED");
+    expect(hits).toHaveLength(1);
   });
 
   it("параллельные drain'ы отправляют доставку ровно один раз", async () => {

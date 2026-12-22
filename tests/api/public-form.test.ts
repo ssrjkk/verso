@@ -182,6 +182,49 @@ describe("POST /api/public/forms/[id]", () => {
     expect(db.submission.create).not.toHaveBeenCalled();
   });
 
+  it("без потока тела читает text() и держит тот же кап", async () => {
+    const text = vi.fn(async () => GOOD);
+    const noStream = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: null,
+      text,
+    } as unknown as NextRequest;
+
+    expect((await POST(noStream, params)).status).toBe(200);
+    expect(text).toHaveBeenCalledTimes(1);
+
+    const oversized = vi.fn(async () => "x".repeat(70 * 1024));
+    const big = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: null,
+      text: oversized,
+    } as unknown as NextRequest;
+    expect((await POST(big, params)).status).toBe(413);
+  });
+
+  it("обрыв потока чтения → 413, а не необработанная ошибка", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(4));
+        throw new Error("socket reset");
+      },
+    });
+    const req = {
+      headers: new Headers({ "content-type": "application/json" }),
+      body: stream,
+    } as unknown as NextRequest;
+
+    expect((await POST(req, params)).status).toBe(413);
+    expect(db.submission.create).not.toHaveBeenCalled();
+  });
+
+  it("fields не объект → 400 от zod до записи", async () => {
+    const res = await POST(postReq(JSON.stringify({ fields: "nope" })), params);
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toBeTruthy();
+    expect(db.submission.create).not.toHaveBeenCalled();
+  });
+
   it("413 по заявленному content-length, не читая тело", async () => {
     const res = await POST(
       postReq(GOOD, { "content-length": String(200 * 1024) }),
