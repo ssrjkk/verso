@@ -5,7 +5,8 @@ import { createTRPCRouter, protectedProcedure, editorProcedure } from "../trpc";
 import { slugify } from "@/lib/slug";
 import { enqueueWebhooks, kickWebhookDrain } from "@/lib/webhook-outbox";
 import { EntryStatus, isEntryStatus } from "@/lib/entry-status";
-import { buildEntrySnapshot, parseEntrySnapshot } from "@/lib/entry-snapshot";
+import { parseEntrySnapshot } from "@/lib/entry-snapshot";
+import { createEntryWithHistory, recordEntryRevision } from "@/lib/entry-history";
 import { ENTRY_SLUG_MAX, ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import { safeExternalHref } from "@/lib/safe-link";
 import { safeImageUrl } from "@/lib/og-image";
@@ -157,31 +158,21 @@ export const entryRouter = createTRPCRouter({
       for (let attempt = 0; attempt < 5; attempt++) {
         try {
           return await ctx.prisma.$transaction(async (tx) => {
-        const finalSlug = await uniqueEntrySlug(tx, input.collectionId, base);
-        const entry = await tx.entry.create({
-          data: {
-            collectionId: input.collectionId,
-            title: input.title,
-            slug: finalSlug,
-            excerpt: input.excerpt,
-            fieldsJson: fields.json,
-            stageId: input.stageId,
-            authorId: ctx.user.id,
-          },
-        });
-        await tx.revision.create({
-          data: {
-            entryId: entry.id,
-            version: 1,
-            snapshotJson: buildEntrySnapshot(entry),
-            changeNote: "Первоначальное создание",
-            authorId: ctx.user.id,
-          },
-        });
-        await tx.activityLog.create({
-          data: { entryId: entry.id, userId: ctx.user.id, action: "CREATED", comment: `Создана запись «${entry.title}»` },
-        });
-        return entry;
+            const finalSlug = await uniqueEntrySlug(tx, input.collectionId, base);
+            return createEntryWithHistory(
+              tx,
+              {
+                collectionId: input.collectionId,
+                title: input.title,
+                slug: finalSlug,
+                excerpt: input.excerpt,
+                fieldsJson: fields.json,
+                stageId: input.stageId,
+                authorId: ctx.user.id,
+              },
+              "Первоначальное создание",
+              (title) => `Создана запись «${title}»`,
+            );
           });
         } catch (e) {
           if ((e as { code?: string }).code === 'P2002' && attempt < 4) {
@@ -289,20 +280,7 @@ export const entryRouter = createTRPCRouter({
           data,
           include: { blocks: true, tags: { include: { tag: true } } },
         });
-        const count = await tx.revision.count({ where: { entryId: id } });
-        await tx.revision.create({
-          data: {
-            entryId: id,
-            version: count + 1,
-            snapshotJson: buildEntrySnapshot(
-              updated,
-              updated.blocks ?? [],
-              (updated.tags ?? []).flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
-            ),
-            changeNote: changeNote ?? "Обновление",
-            authorId: ctx.user.id,
-          },
-        });
+        await recordEntryRevision(tx, updated, ctx.user.id, changeNote ?? "Обновление");
         // Outbox — в той же транзакции, что и запись: событие не потеряется
         // при падении процесса между коммитом и HTTP-доставкой.
         // entry.published — только на переходе в PUBLISHED, правки живой
@@ -325,20 +303,20 @@ export const entryRouter = createTRPCRouter({
   moveStage: editorProcedure
     .input(z.object({ entryId: z.string(), stageId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const stage = await ctx.prisma.workflowStage.findUnique({ where: { id: input.stageId } });
-      if (!stage) throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден" });
-      if (!isEntryStatus(stage.targetState)) {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Некорректный статус этапа" });
-      }
-      const existing = await ctx.prisma.entry.findUnique({
-        where: { id: input.entryId },
-        select: { id: true, status: true, publishedAt: true },
-      });
-      if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
-      // Переход в публикацию, а не «уже опубликована»: повторный дроп
-      // на тот же этап не двигает publishedAt и не дублирует вебхук.
-      const isPublishing = stage.targetState === "PUBLISHED" && existing.status !== "PUBLISHED";
-      const entry = await ctx.prisma.$transaction(async (tx) => {
+      const { entry, isPublishing } = await ctx.prisma.$transaction(async (tx) => {
+        const stage = await tx.workflowStage.findUnique({ where: { id: input.stageId } });
+        if (!stage) throw new TRPCError({ code: "NOT_FOUND", message: "Этап не найден" });
+        if (!isEntryStatus(stage.targetState)) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Некорректный статус этапа" });
+        }
+        const existing = await tx.entry.findUnique({
+          where: { id: input.entryId },
+          select: { id: true, status: true, publishedAt: true },
+        });
+        if (!existing) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
+        // Переход в публикацию, а не «уже опубликована»: повторный дроп
+        // на тот же этап не двигает publishedAt и не дублирует вебхук.
+        const isPublishing = stage.targetState === "PUBLISHED" && existing.status !== "PUBLISHED";
         const e = await tx.entry.update({
           where: { id: input.entryId },
           data: {
@@ -351,7 +329,7 @@ export const entryRouter = createTRPCRouter({
           data: { entryId: e.id, userId: ctx.user.id, action: "STAGE_CHANGED", comment: `Этап → ${stage.name}` },
         });
         if (isPublishing) await enqueueWebhooks(tx, "entry.published", e);
-        return e;
+        return { entry: e, isPublishing };
       });
       // Сеть — только после коммита: не держим транзакцию на HTTP.
       if (isPublishing) kickWebhookDrain(ctx.prisma);
@@ -428,7 +406,6 @@ export const entryRouter = createTRPCRouter({
           if (!Number.isNaN(date.getTime())) data.publishedAt = date;
         }
 
-        const entry = await tx.entry.update({ where: { id: input.entryId }, data });
         await tx.pageBlock.deleteMany({ where: { entryId: input.entryId } });
         if (snap.blocks.length) {
           await tx.pageBlock.createMany({
@@ -458,10 +435,15 @@ export const entryRouter = createTRPCRouter({
             }
           }
         }
-        const count = await tx.revision.count({ where: { entryId: input.entryId } });
-        await tx.revision.create({
-          data: { entryId: input.entryId, version: count + 1, snapshotJson: rev.snapshotJson, changeNote: `Откат к v${rev.version}`, authorId: ctx.user.id },
+        // A rollback can normalize URLs, pick a different slug or retain legacy
+        // tags. Record the actually restored state, not the old JSON verbatim.
+        const restored = await tx.entry.update({
+          where: { id: input.entryId },
+          data,
+          include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
         });
+        const { blocks, tags, ...entry } = restored;
+        await recordEntryRevision(tx, { ...entry, blocks, tags }, ctx.user.id, `Откат к v${rev.version}`);
         await tx.activityLog.create({
           data: { entryId: input.entryId, userId: ctx.user.id, action: "RESTORED_REVISION", comment: `Откат к версии ${rev.version}` },
         });
@@ -485,20 +467,7 @@ export const entryRouter = createTRPCRouter({
         data: { status: "PUBLISHED", publishedAt: current.publishedAt ?? new Date() },
         include: { blocks: true, tags: { include: { tag: true } } },
       });
-      const count = await tx.revision.count({ where: { entryId: entry.id } });
-      await tx.revision.create({
-        data: {
-          entryId: entry.id,
-          version: count + 1,
-          snapshotJson: buildEntrySnapshot(
-            entry,
-            entry.blocks ?? [],
-            (entry.tags ?? []).flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
-          ),
-          changeNote: "Публикация",
-          authorId: ctx.user.id,
-        },
-      });
+      await recordEntryRevision(tx, entry, ctx.user.id, "Публикация");
       await tx.activityLog.create({
         data: {
           entryId: entry.id,
@@ -540,13 +509,15 @@ export const entryRouter = createTRPCRouter({
       const result = await ctx.prisma.$transaction(async (tx) => {
         const current = await tx.entry.findUnique({
           where: { id: input.entryId },
-          include: { tags: { include: { tag: true } } },
+          include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
         });
         if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
         const before = new Set(
           (current.tags ?? []).flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
         );
         const changed = before.size !== names.length || names.some((name) => !before.has(name));
+
+        if (!changed) return { updated: current, changed: false };
 
         for (const name of names) {
           await tx.tag.upsert({ where: { name }, create: { name }, update: {} });
@@ -558,40 +529,24 @@ export const entryRouter = createTRPCRouter({
             data: tags.map((t) => ({ entryId: input.entryId, tagId: t.id })),
           });
         }
-        const updated = await tx.entry.findUnique({
+        const updated = await tx.entry.update({
           where: { id: input.entryId },
+          data: { updatedAt: new Date() },
           include: {
             blocks: { orderBy: { order: "asc" } },
             tags: { include: { tag: true } },
           },
         });
-        if (!updated) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
-
-        if (changed) {
-          const count = await tx.revision.count({ where: { entryId: input.entryId } });
-          await tx.revision.create({
-            data: {
-              entryId: input.entryId,
-              version: count + 1,
-              snapshotJson: buildEntrySnapshot(
-                updated,
-                updated.blocks ?? [],
-                (updated.tags ?? []).flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
-              ),
-              changeNote: "Изменение тегов",
-              authorId: ctx.user.id,
-            },
-          });
-          await tx.activityLog.create({
-            data: {
-              entryId: input.entryId,
-              userId: ctx.user.id,
-              action: "TAGS_CHANGED",
-              comment: names.length ? names.join(", ") : "Теги очищены",
-            },
-          });
-          await enqueueWebhooks(tx, "entry.updated", updated);
-        }
+        await recordEntryRevision(tx, updated, ctx.user.id, "Изменение тегов");
+        await tx.activityLog.create({
+          data: {
+            entryId: input.entryId,
+            userId: ctx.user.id,
+            action: "TAGS_CHANGED",
+            comment: names.length ? names.join(", ") : "Теги очищены",
+          },
+        });
+        await enqueueWebhooks(tx, "entry.updated", updated);
         return { updated, changed };
       });
       if (result.changed) kickWebhookDrain(ctx.prisma);

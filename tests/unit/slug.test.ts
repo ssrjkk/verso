@@ -43,6 +43,12 @@ describe("slug matrix", () => {
     expect(slugify("a".repeat(200)).length).toBeLessThanOrEqual(120);
   });
 
+  it("does not leave a separator at the truncation boundary", () => {
+    const slug = slugify("a".repeat(119) + " next");
+    expect(slug).toBe("a".repeat(119));
+    expect(isValidSlug(slug)).toBe(true);
+  });
+
   // Страж против возврата к квантификаторам по дефисам (`-+`, `-{2,}`):
   // CodeQL считает их polynomial-redos на пользовательском вводе.
   it("stays linear on dash-heavy input", () => {

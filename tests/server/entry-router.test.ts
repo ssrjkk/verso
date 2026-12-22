@@ -564,6 +564,7 @@ describe("entry.restoreRevision", () => {
     expect(db.entry.update).toHaveBeenCalledWith({
       where: { id: "e1" },
       data: { title: "Old", fieldsJson: '{"x":1}', slug: "old" },
+      include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
     });
     expect(db.pageBlock.deleteMany).toHaveBeenCalledWith({ where: { entryId: "e1" } });
     expect(db.pageBlock.createMany).toHaveBeenCalledWith({
@@ -603,6 +604,10 @@ describe("entry.restoreRevision", () => {
     expect(data.title).toBe("Old");
     expect(data.ogImageUrl).toBeNull();
     expect(data.canonicalUrl).toBe("https://site.test/a?v=1");
+    const revision = (db.revision.create as MockFn).mock.calls.at(-1)?.[0]?.data;
+    const recorded = JSON.parse(revision.snapshotJson);
+    expect(recorded.entry.ogImageUrl).toBeNull();
+    expect(recorded.entry.canonicalUrl).toBe("https://site.test/a?v=1");
   });
 
   it("восстанавливает скаляры, даты, этап и теги снимка", async () => {
@@ -801,16 +806,30 @@ describe("entry.setTags", () => {
     expect(hooks.kickWebhookDrain).toHaveBeenCalledWith(db);
   });
 
-  it("пустой список: только удаляет связи, без createMany и без ревизии", async () => {
+  it("пустой неизменённый список не пишет в БД", async () => {
     (db.entry.findUnique as MockFn).mockResolvedValue({ id: "e1", tags: [] });
     await caller("MANAGER", db).entry.setTags({ entryId: "e1", tags: [" ", ""] });
     expect(db.tag.upsert).not.toHaveBeenCalled();
-    expect(db.entryTag.deleteMany).toHaveBeenCalledWith({ where: { entryId: "e1" } });
+    expect(db.entryTag.deleteMany).not.toHaveBeenCalled();
+    expect(db.entry.update).not.toHaveBeenCalled();
     expect(db.entryTag.createMany).not.toHaveBeenCalled();
     // Набор не изменился — не плодим ревизию и не дублируем entry.updated.
     expect(db.revision.create).not.toHaveBeenCalled();
     expect(hooks.enqueueWebhooks).not.toHaveBeenCalled();
     expect(hooks.kickWebhookDrain).not.toHaveBeenCalled();
+  });
+
+  it("неизменённые теги не перестраивают связи и возвращают запись с блоками", async () => {
+    const current = { id: "e1", tags: [{ tag: { name: "a" } }, { tag: { name: "b" } }], blocks: [] };
+    (db.entry.findUnique as MockFn).mockResolvedValue(current);
+    const result = await caller("MANAGER", db).entry.setTags({
+      entryId: "e1", tags: [" b ", "a", "a"],
+    });
+    expect(result).toEqual(current);
+    expect(db.tag.upsert).not.toHaveBeenCalled();
+    expect(db.entryTag.deleteMany).not.toHaveBeenCalled();
+    expect(db.entry.update).not.toHaveBeenCalled();
+    expect(db.revision.create).not.toHaveBeenCalled();
   });
 
   it("setTags: имя тега длиннее 100 символов отклоняется до транзакции", async () => {

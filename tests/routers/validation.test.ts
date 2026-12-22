@@ -203,11 +203,12 @@ describe("input validation contracts", () => {
 
   it("entry.publish/moveStage несуществующей записи -> NOT_FOUND", async () => {
     const entry = { findUnique: vi.fn(async () => null), update: vi.fn() };
+    const workflowStage = { findUnique: vi.fn(async () => ({ id: "s1", targetState: "DRAFT" })) };
     const prisma = {
       entry,
-      workflowStage: { findUnique: vi.fn(async () => ({ id: "s1", targetState: "DRAFT" })) },
+      workflowStage,
       webhookEndpoint: { findMany: vi.fn(async () => []) },
-      $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ entry })),
+      $transaction: vi.fn(async (fn: (tx: unknown) => unknown) => fn({ entry, workflowStage })),
     };
     const c = caller("MANAGER", prisma);
     await expect(c.entry.publish({ id: "nope" })).rejects.toMatchObject({ code: "NOT_FOUND" });

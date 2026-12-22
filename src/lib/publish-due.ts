@@ -1,6 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
 import { enqueueWebhooks, kickWebhookDrain } from "@/lib/webhook-outbox";
-import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { recordEntryRevision } from "@/lib/entry-history";
 
 /**
  * Публикация записей по расписанию.
@@ -52,22 +52,12 @@ export async function publishDue(
         data: { status: "PUBLISHED", publishedAt },
       });
       if (flipped.count !== 1) continue;
-      const count = await tx.revision.count({ where: { entryId: e.id } });
-      const tagNames = (e.tags ?? []).flatMap((t) => (t.tag?.name ? [t.tag.name] : []));
-      await tx.revision.create({
-        data: {
-          entryId: e.id,
-          version: count + 1,
-          snapshotJson: buildEntrySnapshot(
-            { ...e, status: "PUBLISHED", publishedAt },
-            e.blocks,
-            tagNames,
-          ),
-          changeNote: "Публикация по расписанию",
-          // Ревизия системная по триггеру, авторство — владелец записи.
-          authorId: e.authorId,
-        },
-      });
+      await recordEntryRevision(
+        tx,
+        { ...e, status: "PUBLISHED", publishedAt },
+        e.authorId,
+        "Публикация по расписанию",
+      );
       // Тот же аудит-след, что и у ручной публикации: лента активности
       // не должна терять записи, опубликованные планировщиком.
       await tx.activityLog.create({

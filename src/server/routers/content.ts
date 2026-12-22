@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { createTRPCRouter, protectedProcedure, editorProcedure, adminProcedure } from "../trpc";
 import { testWebhook, validateWebhookUrl } from "@/lib/webhook";
-import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { recordEntryRevision } from "@/lib/entry-history";
 import {
   enqueueWebhooks,
   kickWebhookDrain,
@@ -99,20 +99,7 @@ export const blockRouter = createTRPCRouter({
           data: { updatedAt: new Date() },
           include: { blocks: { orderBy: { order: "asc" } }, tags: { include: { tag: true } } },
         });
-        const count = await tx.revision.count({ where: { entryId: input.entryId } });
-        await tx.revision.create({
-          data: {
-            entryId: input.entryId,
-            version: count + 1,
-            snapshotJson: buildEntrySnapshot(
-              fresh,
-              fresh.blocks,
-              fresh.tags.flatMap((t) => (t.tag?.name ? [t.tag.name] : [])),
-            ),
-            changeNote: "Обновление блоков",
-            authorId: ctx.user.id,
-          },
-        });
+        await recordEntryRevision(tx, fresh, ctx.user.id, "Обновление блоков");
         await tx.activityLog.create({
           data: {
             entryId: input.entryId,

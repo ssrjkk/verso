@@ -5,7 +5,7 @@ import { createTRPCRouter, protectedProcedure, editorProcedure, adminProcedure }
 import { slugify } from "@/lib/slug";
 import { toCsv, parseCsv, sanitizeCsvCell } from "@/lib/csv";
 import { EntryStatus } from "@/lib/entry-status";
-import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { createEntryWithHistory } from "@/lib/entry-history";
 import { ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import {
   checkCollectionSchema,
@@ -79,25 +79,12 @@ function parseCsvCheckbox(raw: string): boolean | undefined {
 
 /** Импорт — не «сырая» вставка: запись получает ревизию v1 и activity. */
 async function createImportedEntry(tx: Prisma.TransactionClient, data: ImportRow) {
-  const entry = await tx.entry.create({ data });
-  await tx.revision.create({
-    data: {
-      entryId: entry.id,
-      version: 1,
-      snapshotJson: buildEntrySnapshot(entry),
-      changeNote: "Импорт из CSV",
-      authorId: data.authorId,
-    },
-  });
-  await tx.activityLog.create({
-    data: {
-      entryId: entry.id,
-      userId: data.authorId,
-      action: "CREATED",
-      comment: `Импортирована запись «${entry.title}»`,
-    },
-  });
-  return entry;
+  return createEntryWithHistory(
+    tx,
+    data,
+    "Импорт из CSV",
+    (title) => `Импортирована запись «${title}»`,
+  );
 }
 
 // Свободный slug с автосуффиксом (-2, -3, …): дубль названия не должен

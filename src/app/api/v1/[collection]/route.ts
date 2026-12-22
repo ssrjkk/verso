@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
 import { slugify } from "@/lib/slug";
-import { buildEntrySnapshot } from "@/lib/entry-snapshot";
+import { createEntryWithHistory } from "@/lib/entry-history";
 import { ENTRY_SLUG_MAX, ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/client-ip";
@@ -184,9 +184,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ col
   try {
     // API-запись проходит те же инварианты, что и создание в CMS:
     // ревизия v1 + activity в одной транзакции.
-    const entry = await prisma.$transaction(async (tx) => {
-      const created = await tx.entry.create({
-        data: {
+    const entry = await prisma.$transaction((tx) =>
+      createEntryWithHistory(
+        tx,
+        {
           collectionId: col.id,
           title: body.title,
           slug: finalSlug,
@@ -194,26 +195,10 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ col
           fieldsJson,
           authorId: author.id,
         },
-      });
-      await tx.revision.create({
-        data: {
-          entryId: created.id,
-          version: 1,
-          snapshotJson: buildEntrySnapshot(created),
-          changeNote: "Создание через Headless API",
-          authorId: author.id,
-        },
-      });
-      await tx.activityLog.create({
-        data: {
-          entryId: created.id,
-          userId: author.id,
-          action: "CREATED",
-          comment: "Создана через Headless API",
-        },
-      });
-      return created;
-    });
+        "Создание через Headless API",
+        () => "Создана через Headless API",
+      ),
+    );
     return NextResponse.json({ data: entry }, { status: 201 });
   } catch (e) {
     if ((e as { code?: string }).code === "P2002") {
