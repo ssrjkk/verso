@@ -27,7 +27,7 @@ export default function MediaPage() {
   const { data: session } = useSession();
   // /api/upload отбивает VIEWER (src/app/api/upload/route.ts:32-35),
   // media.updateAlt — editorProcedure, media.remove — adminProcedure
-  // (src/server/routers/content.ts:189-224).
+  // (src/server/routers/content.ts:173-241).
   const role = roleOf(session?.user as { role?: string } | undefined);
   const isEditor = can.edit(role);
   const isAdmin = can.admin(role);

@@ -7,6 +7,7 @@ import { buildEntrySnapshot } from "@/lib/entry-snapshot";
 import { ENTRY_SLUG_MAX, ENTRY_TITLE_MAX } from "@/lib/entry-limits";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/client-ip";
+import { logError, serializeError } from "@/lib/log";
 import {
   formatFieldErrors,
   parseCollectionSchema,
@@ -218,7 +219,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ col
     if ((e as { code?: string }).code === "P2002") {
       return NextResponse.json({ error: "Slug already exists in collection" }, { status: 409 });
     }
-    console.error("[api/v1] entry.create failed:", e);
+    logError("[api/v1] entry.create failed", { err: serializeError(e) });
     return NextResponse.json({ error: "Failed to create entry" }, { status: 500 });
   }
 }

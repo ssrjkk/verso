@@ -7,6 +7,7 @@ const db = vi.hoisted(() => ({
 
 vi.mock("@/lib/prisma", () => ({ prisma: db }));
 
+import { clearRedirectCache } from "@/lib/redirect-cache";
 import { proxy } from "@/proxy";
 
 function req(
@@ -33,6 +34,7 @@ function redirectRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  clearRedirectCache();
   db.redirect.findUnique.mockResolvedValue(null);
   db.redirect.update.mockResolvedValue({});
 });
@@ -120,6 +122,7 @@ describe("proxy: SEO redirects", () => {
       redirectRow({ toPath: "/_next/static/x" }),
       redirectRow({ toPath: "/a\\b" }),
     ]) {
+      clearRedirectCache();
       db.redirect.findUnique.mockResolvedValue(row);
       const res = await proxy(req(row.toPath === "/same" ? "/same" : "/source"));
       expect(res.headers.get("x-middleware-next")).toBe("1");
@@ -171,5 +174,77 @@ describe("proxy: SEO redirects", () => {
     const res = await proxy(req("/nothing"));
     expect(res.headers.get("x-middleware-next")).toBe("1");
     expect(db.redirect.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("proxy: кэш SEO-редиректов", () => {
+  it("повторный GET берёт правило из кэша, но hits инкрементится каждый раз", async () => {
+    db.redirect.findUnique.mockResolvedValue(redirectRow());
+    expect((await proxy(req("/cached"))).status).toBe(301);
+    expect((await proxy(req("/cached"))).status).toBe(301);
+    expect(db.redirect.findUnique).toHaveBeenCalledTimes(1);
+    expect(db.redirect.update).toHaveBeenCalledTimes(2);
+  });
+
+  it("отрицательный ответ кэшируется и не читает БД повторно", async () => {
+    db.redirect.findUnique.mockResolvedValue(null);
+    for (let i = 0; i < 3; i += 1) {
+      const res = await proxy(req("/absent"));
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    }
+    expect(db.redirect.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it("неактивное правило кэшируется как next и не инкрементит hits", async () => {
+    db.redirect.findUnique.mockResolvedValue(redirectRow({ isActive: false }));
+    for (let i = 0; i < 2; i += 1) {
+      const res = await proxy(req("/disabled"));
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    }
+    expect(db.redirect.findUnique).toHaveBeenCalledTimes(1);
+    expect(db.redirect.update).not.toHaveBeenCalled();
+  });
+
+  it("ошибка БД не кэшируется: следующий запрос повторяет чтение", async () => {
+    db.redirect.findUnique.mockRejectedValueOnce(new Error("db down"));
+    expect((await proxy(req("/retry"))).headers.get("x-middleware-next")).toBe("1");
+    db.redirect.findUnique.mockResolvedValue(redirectRow());
+    expect((await proxy(req("/retry"))).status).toBe(301);
+    expect(db.redirect.findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it("после истечения TTL правило перечитывается из БД", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      db.redirect.findUnique.mockResolvedValue(redirectRow({ toPath: "/v1" }));
+      expect((await proxy(req("/ttl"))).status).toBe(301);
+
+      now.mockReturnValue(30_999);
+      expect((await proxy(req("/ttl"))).status).toBe(301);
+      expect(db.redirect.findUnique).toHaveBeenCalledTimes(1);
+
+      db.redirect.findUnique.mockResolvedValue(redirectRow({ toPath: "/v2" }));
+      now.mockReturnValue(31_000);
+      const res = await proxy(req("/ttl"));
+      expect(res.status).toBe(301);
+      expect(res.headers.get("location")).toBe("http://localhost:3000/v2");
+      expect(db.redirect.findUnique).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("REDIRECT_CACHE_TTL_MS=0 выключает кэш", async () => {
+    const previous = process.env.REDIRECT_CACHE_TTL_MS;
+    process.env.REDIRECT_CACHE_TTL_MS = "0";
+    try {
+      db.redirect.findUnique.mockResolvedValue(redirectRow());
+      await proxy(req("/no-cache"));
+      await proxy(req("/no-cache"));
+      expect(db.redirect.findUnique).toHaveBeenCalledTimes(2);
+    } finally {
+      if (previous === undefined) delete process.env.REDIRECT_CACHE_TTL_MS;
+      else process.env.REDIRECT_CACHE_TTL_MS = previous;
+    }
   });
 });

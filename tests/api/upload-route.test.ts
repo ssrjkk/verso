@@ -173,7 +173,7 @@ describe("POST /api/upload", () => {
 
   it("ошибка записи в БД -> 500 и удаление orphan-файла", async () => {
     db.mediaAsset.create.mockRejectedValue(new Error("db down"));
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
       const res = await POST(fakeReq(formWith({ file: file() })));
       expect(res.status).toBe(500);
@@ -181,6 +181,12 @@ describe("POST /api/upload", () => {
       expect(mediaFiles.removeManagedUpload).toHaveBeenCalledWith(
         expect.stringMatching(/^\/uploads\/root\/[0-9a-f-]{36}\.png$/),
       );
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(JSON.parse(line)).toMatchObject({
+        level: "error",
+        msg: "[upload] mediaAsset.create failed",
+        err: { name: "Error", message: "db down" },
+      });
     } finally {
       spy.mockRestore();
     }

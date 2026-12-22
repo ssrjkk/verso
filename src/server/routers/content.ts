@@ -11,6 +11,7 @@ import {
 } from "@/lib/webhook-outbox";
 import { mediaCreateIssue } from "@/lib/upload-validation";
 import { validateRedirect } from "@/lib/redirects";
+import { clearRedirectCache } from "@/lib/redirect-cache";
 import { EntryStatus } from "@/lib/entry-status";
 import { removeManagedUpload } from "@/lib/media-files";
 
@@ -254,27 +255,43 @@ export const seoRouter = createTRPCRouter({
     .mutation(({ ctx, input }) =>
       // Чтение активных рёбер и запись — в одной транзакции: два параллельных
       // upsert'а не могут создать петлю или цепочку сверх лимита.
-      ctx.prisma.$transaction(async (tx) => {
-        const existing = await tx.redirect.findMany({
-          where: { isActive: true },
-          select: { fromPath: true, toPath: true },
-        });
-        const issue = validateRedirect(input.fromPath, input.toPath, existing);
-        if (issue) throw new TRPCError({ code: "BAD_REQUEST", message: issue });
-        return tx.redirect.upsert({
-          where: { fromPath: input.fromPath },
-          create: input,
-          update: { toPath: input.toPath, statusCode: input.statusCode, isActive: true },
-        });
-      }),
+      ctx.prisma
+        .$transaction(async (tx) => {
+          const existing = await tx.redirect.findMany({
+            where: { isActive: true },
+            select: { fromPath: true, toPath: true },
+          });
+          const issue = validateRedirect(input.fromPath, input.toPath, existing);
+          if (issue) throw new TRPCError({ code: "BAD_REQUEST", message: issue });
+          const row = await tx.redirect.upsert({
+            where: { fromPath: input.fromPath },
+            create: input,
+            update: { toPath: input.toPath, statusCode: input.statusCode, isActive: true },
+          });
+          return row;
+        })
+        .then((row) => {
+          // Сброс после коммита: proxy перестаёт отдавать старое правило
+          // сразу, не дожидаясь REDIRECT_CACHE_TTL_MS.
+          clearRedirectCache();
+          return row;
+        }),
     ),
   removeRedirect: adminProcedure.input(z.object({ id: z.string() })).mutation(({ ctx, input }) =>
-    ctx.prisma.redirect.delete({ where: { id: input.id } }),
+    ctx.prisma.redirect.delete({ where: { id: input.id } }).then((row) => {
+      clearRedirectCache();
+      return row;
+    }),
   ),
   toggleRedirect: editorProcedure
     .input(z.object({ id: z.string(), isActive: z.boolean() }))
     .mutation(({ ctx, input }) =>
-      ctx.prisma.redirect.update({ where: { id: input.id }, data: { isActive: input.isActive } }),
+      ctx.prisma.redirect
+        .update({ where: { id: input.id }, data: { isActive: input.isActive } })
+        .then((row) => {
+          clearRedirectCache();
+          return row;
+        }),
     ),
 });
 
@@ -400,7 +417,7 @@ export const webhookRouter = createTRPCRouter({
     }),
   // adminProcedure, а не editorProcedure: выключение эндпоинта не «правка
   // контента», а остановка доставки — очередь на неактивном эндпоинте
-  // закрывается как FAILED/"Endpoint disabled" (webhook-outbox.ts:223-234),
+  // закрывается как FAILED/"Endpoint disabled" (webhook-outbox.ts:224-238),
   // то есть MANAGER одним кликом теряет накопленные события без следа.
   toggle: adminProcedure
     .input(z.object({ id: z.string(), isActive: z.boolean() }))

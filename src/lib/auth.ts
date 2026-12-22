@@ -4,6 +4,7 @@ import { prisma } from "./prisma";
 import { applySignupRolePolicy, assertSignupAllowed } from "./signup-policy";
 import { assertProductionAuthConfig } from "./production-config";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password-policy";
+import { logError, serializeError } from "./log";
 
 // Fail fast: запуск в проде с дефолтным/демо/коротким секретом = скомпрометированные сессии.
 // NEXT_PHASE исключает фазу сборки (там секреты не нужны, только статический анализ роутов).
@@ -68,7 +69,7 @@ export const auth = betterAuth({
           try {
             await applySignupRolePolicy(prisma, user.id);
           } catch (e) {
-            console.error("[auth] applySignupRolePolicy failed:", e);
+            logError("[auth] applySignupRolePolicy failed", { err: serializeError(e) });
           }
         },
       },

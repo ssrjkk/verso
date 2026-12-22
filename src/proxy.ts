@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { safeInternalPath } from "@/lib/safe-redirect";
+import {
+  getCachedRedirect,
+  setCachedRedirect,
+  type CachedRedirect,
+} from "@/lib/redirect-cache";
 
 const PROTECTED = [
   "/dashboard",
@@ -60,10 +65,19 @@ export async function proxy(req: NextRequest) {
 
   if (canServeRedirect) {
     try {
-      const redirect = await prisma.redirect.findUnique({
-        where: { fromPath: pathname },
-        select: { toPath: true, statusCode: true, isActive: true },
-      });
+      // Каждый путь читается из БД не чаще раза в TTL: положительные и
+      // отрицательные ответы кэшируются, мутации seo.* сбрасывают кэш.
+      const cached = getCachedRedirect(pathname);
+      let redirect: CachedRedirect | null;
+      if (cached) {
+        redirect = cached.value;
+      } else {
+        redirect = await prisma.redirect.findUnique({
+          where: { fromPath: pathname },
+          select: { toPath: true, statusCode: true, isActive: true },
+        });
+        setCachedRedirect(pathname, redirect);
+      }
       if (
         redirect?.isActive &&
         redirect.toPath !== pathname &&

@@ -30,6 +30,13 @@ SMB) для SQLite не подходят — WAL требует корректн
   приложению, сколько прокси доверять; при двух и более прокси увеличьте
   значение, при прямом подключении без прокси — `0`. Иначе клиент подставит
   произвольный IP и обойдёт rate-limit.
+- **Заголовки безопасности:** приложение уже отдаёт `X-Content-Type-Options`,
+  `Referrer-Policy`, `X-Frame-Options` и `Permissions-Policy`, а для
+  `/uploads/*` — `Content-Security-Policy: sandbox`. `Strict-Transport-Security`
+  (HSTS) добавьте на TLS-терминаторе: приложение за прокси не знает схему
+  запроса и не должно угадывать. Пример для Nginx:
+  `add_header Strict-Transport-Security "max-age=31536000" always;`
+  `includeSubDomains` включайте осознанно — он запирает и соседние поддомены.
 
 ## 2. Переменные окружения
 
@@ -44,7 +51,8 @@ SMB) для SQLite не подходят — WAL требует корректн
 | `NEXT_PUBLIC_APP_URL` | Тот же публичный URL; проходит ту же проверку в production |
 | `TRUSTED_ORIGINS` | Доп. origin через запятую, если есть preview/alternate-домен; каждый проходит ту же проверку origin'а |
 | `TRUSTED_PROXY_HOPS` | Число reverse proxy перед приложением. Один прокси — `1` (по умолчанию); без прокси — `0` |
-| `CRON_SECRET` | `openssl rand -base64 32`; без него cron-маршруты (публикация и вебхуки) отдают **503** |
+| `REDIRECT_CACHE_TTL_MS` | TTL кэша SEO-редиректов в proxy, мс (по умолчанию `30000`; `0` — выключить). Мутации `seo.*` сбрасывают кэш сразу |
+| `CRON_SECRET` | `openssl rand -base64 32`; без него cron-маршруты (публикация, вебхуки) и `/api/metrics` отдают **503** |
 
 Опционально:
 
@@ -251,7 +259,7 @@ backup + retention 7–30 дней; для активной редакции —
   последовательность HTTP-запросов.
 
 Оба cron-маршрута отвечают `503`, если `CRON_SECRET` не задан, и `401` при
-чужом секрете.
+чужом секрете. Те же правила действуют для `GET /api/metrics`.
 
 ## 7. Мониторинг и обслуживание
 
@@ -262,12 +270,28 @@ backup + retention 7–30 дней; для активной редакции —
   балансировщик/uptime-монитор на этот маршрут и считайте `503` поводом для
   алерта: приложение без SQLite не обслуживает запросы. Проба не проверяет
   uploads, cron и внешние получателей вебхуков — для них отдельные метрики.
+- **Prometheus-метрики:** `GET /api/metrics` с тем же
+  `Authorization: Bearer $CRON_SECRET` отдаёт текст
+  `text/plain; version=0.0.4` (без `CRON_SECRET` — `503`, с чужим токеном —
+  `401`, всегда `Cache-Control: no-store`). Метрики: `verso_entries{status}`,
+  `verso_webhook_deliveries{status}`, `verso_webhook_overdue_seconds` (возраст
+  самого просроченного `PENDING`/`DELIVERING`, `0` если очередь пуста или ещё
+  не созрела), `verso_submissions`, `verso_media_assets`,
+  `verso_media_bytes`, `verso_uptime_seconds`. Кардинальность фиксирована:
+  нет меток по пользователям, IP или URL. Настройте алерт на
+  `verso_webhook_overdue_seconds > 300` и рост `FAILED`.
 - Свободное место на диске: SQLite пишет WAL, uploads и outbox растут
   независимо.
 - Успешность backup и `PRAGMA integrity_check` (например, раз в неделю на
   копии, не на боевом файле).
 - Ответ cron публикации: `200` и `published` в JSON; `401/503` — проблема
   конфигурации.
+- **Логи сервера:** предупреждения и ошибки (`instrumentation`, auth-хук
+  ролей, upload, `/api/v1`, публичные формы, retention outbox) пишутся
+  структурированными JSON-строками в `stderr`: `{"time","level","msg",...}`.
+  Поля контекста (`env`, `raw`, `fallbackMs`, `formSlug`, `err`) лежат рядом
+  с `msg`; в production из `err` попадают только `name`/`message`/`code`, без
+  стека. `info`/`debug` идут в `stdout` тем же форматом.
 - Ответ cron вебхуков: `200` и счётчики
   `{claimed, delivered, retried, failed, pruned}`. Растущий `retried`/`failed`
   — проблема получателя или его доступности.

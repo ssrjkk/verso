@@ -9,6 +9,11 @@ vi.mock("@/lib/webhook", async (importOriginal) => {
 });
 
 import { caller } from "../helpers/trpc";
+import {
+  clearRedirectCache,
+  getCachedRedirect,
+  setCachedRedirect,
+} from "@/lib/redirect-cache";
 
 type MockFn = ReturnType<typeof vi.fn>;
 
@@ -402,6 +407,25 @@ describe("seo router", () => {
       data: { isActive: false },
     });
   });
+
+  it("upsert/toggle/remove сбрасывают кэш proxy после записи", async () => {
+    const cached = { toPath: "/new", statusCode: 301, isActive: true };
+    try {
+      setCachedRedirect("/old", cached);
+      await caller("MANAGER", db).seo.upsertRedirect({ fromPath: "/old", toPath: "/new" });
+      expect(getCachedRedirect("/old")).toBeUndefined();
+
+      setCachedRedirect("/old", cached);
+      await caller("MANAGER", db).seo.toggleRedirect({ id: "r1", isActive: false });
+      expect(getCachedRedirect("/old")).toBeUndefined();
+
+      setCachedRedirect("/old", cached);
+      await caller("ADMIN", db).seo.removeRedirect({ id: "r1" });
+      expect(getCachedRedirect("/old")).toBeUndefined();
+    } finally {
+      clearRedirectCache();
+    }
+  });
 });
 
 describe("apiKey router", () => {
@@ -541,7 +565,7 @@ describe("webhook router", () => {
   });
 
   // Единственная запись в webhookRouter, которая была editorProcedure:
-  // выключение эндпоинта затирает очередь доставок (webhook-outbox.ts:223-234
+  // выключение эндпоинта затирает очередь доставок (webhook-outbox.ts:224-238
   // отдаёт status:"FAILED"/"Endpoint disabled"), поэтому право — только ADMIN.
   it("toggle: MANAGER отклоняется до записи; remove: без secret", async () => {
     await expect(

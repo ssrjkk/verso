@@ -251,11 +251,17 @@ describe("auth: роль при регистрации", () => {
     const after = await afterHook();
     const failure = new Error("db down");
     mocks.applySignupRolePolicy.mockRejectedValueOnce(failure);
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
     await expect(after({ id: "u1" })).resolves.toBeUndefined();
 
-    expect(spy).toHaveBeenCalledWith("[auth] applySignupRolePolicy failed:", failure);
+    expect(spy).toHaveBeenCalled();
+    const line = String(spy.mock.calls[0]?.[0] ?? "");
+    expect(JSON.parse(line)).toMatchObject({
+      level: "error",
+      msg: "[auth] applySignupRolePolicy failed",
+      err: { name: "Error", message: "db down" },
+    });
     spy.mockRestore();
   });
 });
@@ -289,7 +295,7 @@ describe("auth: выключатель регистрации", () => {
     mocks.assertSignupAllowed.mockImplementationOnce(() => {
       throw failure;
     });
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 
     await expect(before()).rejects.toBe(failure);
     expect(spy).not.toHaveBeenCalled();

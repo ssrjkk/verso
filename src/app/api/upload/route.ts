@@ -12,6 +12,7 @@ import {
 import { removeManagedUpload } from "@/lib/media-files";
 import { checkRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import { getClientIp } from "@/lib/client-ip";
+import { logError, serializeError } from "@/lib/log";
 
 // Загрузки — дорогая операция (диск + БД): 60/минуту на пользователя.
 // Отдельный бюджет от Headless API, чтобы импорт медиа не душил интеграции.
@@ -101,7 +102,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ asset }, { status: 201 });
   } catch (e) {
     // Файл уже на диске: без уборки он навсегда останется сиротой.
-    console.error("[upload] mediaAsset.create failed:", e);
+    logError("[upload] mediaAsset.create failed", { err: serializeError(e) });
     await removeManagedUpload(url);
     return NextResponse.json({ error: "Не удалось сохранить файл" }, { status: 500 });
   }

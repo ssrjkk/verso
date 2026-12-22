@@ -66,7 +66,7 @@ afterEach(() => {
 describe("seo: роли", () => {
   it("наблюдатель видит список, но не создаёт и не переключает", () => {
     // upsertRedirect/toggleRedirect — editorProcedure, removeRedirect —
-    // adminProcedure (content.ts:242-280).
+    // adminProcedure (content.ts:243-296).
     asUser(VIEWER);
     render(<SeoPage />);
     expect(screen.getByText(/Редиректы создаёт редактор/)).toBeTruthy();

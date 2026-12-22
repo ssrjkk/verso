@@ -10,14 +10,15 @@ import {
   type CollectionField,
 } from "@/lib/collection-schema";
 import { enqueueWebhooks, kickWebhookDrain } from "@/lib/webhook-outbox";
+import { logError, serializeError } from "@/lib/log";
 
 /**
  * Публичный intake заявок.
  *
  * Единственный маршрут в verso, принимающий запросы без аутентификации,
  * поэтому вся защита локальна: лимит по IP, потолок тела, honeypot, серверная
- * валидация по схеме формы. `proxy` к `/api` не применяется
- * (`src/proxy.ts:88-92`), так что «не авторизовано» здесь означает
+ * валидация по схеме формы. `proxy` к `/api` не применяется (matcher в
+ * `src/proxy.ts` исключает `api`), так что «не авторизовано» здесь означает
  * «никто не проверяет до этого файла».
  */
 
@@ -208,9 +209,10 @@ export async function POST(
   // о ней надо сказать, а не сделать вид, что форма приняла данные.
   const checkedSchema = checkCollectionSchema(form.fieldsJson);
   if (!checkedSchema.ok) {
-    console.error(
-      `[api/public/forms] битая схема формы ${form.slug}: ${checkedSchema.message}`,
-    );
+    logError("[api/public/forms] битая схема формы", {
+      formSlug: form.slug,
+      err: checkedSchema.message,
+    });
     return fail(500, { error: "Form is misconfigured" });
   }
   const schema = checkedSchema.fields;
@@ -263,7 +265,7 @@ export async function POST(
     // ТЗ он не входил, §9), поэтому «увидеть» её можно только в БД или в CRM.
     return ok();
   } catch (e) {
-    console.error("[api/public/forms] submission failed:", e);
+    logError("[api/public/forms] submission failed", { err: serializeError(e) });
     return fail(500, { error: "Failed to accept submission" });
   }
 }

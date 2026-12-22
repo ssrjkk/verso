@@ -32,6 +32,11 @@ const FLOORS = {
   "src/lib/webhook-outbox.ts": { statements: 84, branches: 64, functions: 82 },
   "src/lib/signup-policy.ts": { statements: 98, branches: 98, functions: 98 },
   "src/lib/auth.ts": { statements: 98, branches: 98, functions: 98 },
+  "src/lib/rate-limit.ts": { statements: 90, branches: 82, functions: 98 },
+  "src/lib/client-ip.ts": { statements: 98, branches: 98, functions: 98 },
+  "src/lib/log.ts": { statements: 98, branches: 93, functions: 98 },
+  "src/lib/metrics.ts": { statements: 98, branches: 98, functions: 98 },
+  "src/lib/redirect-cache.ts": { statements: 95, branches: 94, functions: 98 },
   "src/app/api/public/forms/[id]/route.ts": { statements: 86, branches: 78, functions: 74 },
   "src/app/api/v1/[collection]/route.ts": { statements: 98, branches: 95, functions: 98 },
   // Разбор чужих данных: схема коллекции, CSV, валидация загрузки.

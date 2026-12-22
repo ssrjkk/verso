@@ -334,7 +334,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
   const saveBlocks = trpc.block.upsertMany.useMutation({
     onSuccess: async (saved) => {
       setFeedback({ tone: "ok", text: "Блоки сохранены" });
-      // Сервер пересоздаёт все блоки (content.ts:80-86) и отдаёт новые id в
+      // Сервер пересоздаёт все блоки (content.ts:81-88) и отдаёт новые id в
       // том же порядке, что прилетел в payload. Без сверки локальный блок
       // навсегда остался бы «без серверного id» и флаг несохранённого не
       // гас. Правки, сделанные во время запроса, не затираются: берём только

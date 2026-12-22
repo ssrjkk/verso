@@ -289,11 +289,19 @@ describe("POST /api/public/forms/[id]", () => {
 
   it("Ошибка транзакции → 500 и дрейн не поднят", async () => {
     db.$transaction.mockRejectedValue(new Error("disk full"));
-    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const res = await POST(postReq(GOOD), params);
-    expect(res.status).toBe(500);
-    expect(outbox.kickWebhookDrain).not.toHaveBeenCalled();
-    expect(spy).toHaveBeenCalled();
-    spy.mockRestore();
+    const spy = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const res = await POST(postReq(GOOD), params);
+      expect(res.status).toBe(500);
+      expect(outbox.kickWebhookDrain).not.toHaveBeenCalled();
+      const line = String(spy.mock.calls[0]?.[0] ?? "");
+      expect(JSON.parse(line)).toMatchObject({
+        level: "error",
+        msg: "[api/public/forms] submission failed",
+        err: { name: "Error", message: "disk full" },
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 });

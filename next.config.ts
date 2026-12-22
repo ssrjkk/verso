@@ -25,6 +25,13 @@ const nextConfig: NextConfig = {
           { key: "Content-Security-Policy", value: "sandbox" },
         ],
       },
+      {
+        // Headless API: ответ зависит от API-ключа, а ключ не входит в ключ
+        // кэша URL. Общий кэш (CDN/proxy) не должен отдавать ответ одного
+        // клиента другому.
+        source: "/api/v1/:path*",
+        headers: [{ key: "Cache-Control", value: "no-store" }],
+      },
     ];
   },
 };

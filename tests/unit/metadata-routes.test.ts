@@ -9,6 +9,7 @@ vi.mock("@/lib/sitemap-data", () => ({
 import { GET as sitemapXmlGET } from "@/app/api/sitemap.xml/route";
 import sitemapRoute from "@/app/sitemap";
 import robots from "@/app/robots";
+import nextConfig from "../../next.config";
 
 let savedAppUrl: string | undefined;
 let savedAuthUrl: string | undefined;
@@ -88,5 +89,26 @@ describe("app/robots", () => {
 
     delete process.env.BETTER_AUTH_URL;
     expect(robots().sitemap).toBe("http://localhost:3000/sitemap.xml");
+  });
+});
+
+describe("next.config headers", () => {
+  it("API v1 не кэшируется, uploads отдаются в песочнице", async () => {
+    const rules = (await nextConfig.headers?.()) ?? [];
+    const headersFor = (source: string) =>
+      rules.find((rule) => rule.source === source)?.headers ?? [];
+
+    expect(headersFor("/api/v1/:path*")).toContainEqual({
+      key: "Cache-Control",
+      value: "no-store",
+    });
+    expect(headersFor("/uploads/:path*")).toContainEqual({
+      key: "Content-Security-Policy",
+      value: "sandbox",
+    });
+    expect(headersFor("/:path*")).toContainEqual({
+      key: "X-Content-Type-Options",
+      value: "nosniff",
+    });
   });
 });

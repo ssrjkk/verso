@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { deliverWebhook, type DeliveryResult } from "@/lib/webhook";
+import { logWarn } from "@/lib/log";
 
 /**
  * Транзакционный outbox вебхуков.
@@ -64,9 +65,11 @@ function retentionDaysFromEnv(): number {
   const value = Number(raw);
   if (Number.isFinite(value) && value >= 0) return Math.floor(value);
   // Опечатка не должна молча отключать очистку: работаем по дефолту.
-  console.warn(
-    `[webhook-outbox] Некорректный WEBHOOK_RETENTION_DAYS "${raw}", использую ${DEFAULT_RETENTION_DAYS}`,
-  );
+  logWarn("[webhook-outbox] Некорректный WEBHOOK_RETENTION_DAYS, использую значение по умолчанию", {
+    env: "WEBHOOK_RETENTION_DAYS",
+    raw,
+    fallbackDays: DEFAULT_RETENTION_DAYS,
+  });
   return DEFAULT_RETENTION_DAYS;
 }
 

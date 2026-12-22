@@ -1,3 +1,5 @@
+import { logError, logWarn, serializeError } from "@/lib/log";
+
 /**
  * Server startup hooks: опциональная публикация по расписанию и доставка
  * вебхуков из outbox.
@@ -16,13 +18,15 @@
  * `0` — явное выключение, мусор — предупреждение и fallback, чтобы опечатка
  * в конфиге не выключала доставку молча.
  */
-function readIntervalMs(raw: string | undefined, fallback: number): number {
+function readIntervalMs(name: string, raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const ms = Number(raw);
   if (Number.isFinite(ms) && ms >= 0) return ms;
-  console.warn(
-    `[instrumentation] Некорректный интервал "${raw}", использую ${fallback} мс`,
-  );
+  logWarn(`[instrumentation] Некорректный интервал ${name}, использую значение по умолчанию`, {
+    env: name,
+    raw,
+    fallbackMs: fallback,
+  });
   return fallback;
 }
 
@@ -30,7 +34,11 @@ export function register() {
   // better-sqlite3 — только Node.js runtime; в edge таймеры не стартуют.
   if (process.env.NEXT_RUNTIME === "edge") return;
 
-  const publishEveryMs = readIntervalMs(process.env.PUBLISH_DUE_TICK_MS, 0);
+  const publishEveryMs = readIntervalMs(
+    "PUBLISH_DUE_TICK_MS",
+    process.env.PUBLISH_DUE_TICK_MS,
+    0,
+  );
   if (publishEveryMs > 0) {
     const timer = setInterval(async () => {
       try {
@@ -39,14 +47,19 @@ export function register() {
           import("@/lib/publish-due"),
         ]);
         await publishDue(prisma, new Date());
-      } catch {
-        // Планировщик никогда не роняет сервер.
+      } catch (e) {
+        // Планировщик никогда не роняет сервер, но сбой виден в логах.
+        logError("[instrumentation] publishDue tick failed", { err: serializeError(e) });
       }
     }, publishEveryMs);
     timer.unref?.();
   }
 
-  const webhookEveryMs = readIntervalMs(process.env.WEBHOOK_DRAIN_TICK_MS, 60_000);
+  const webhookEveryMs = readIntervalMs(
+    "WEBHOOK_DRAIN_TICK_MS",
+    process.env.WEBHOOK_DRAIN_TICK_MS,
+    60_000,
+  );
   if (webhookEveryMs > 0) {
     const timer = setInterval(async () => {
       try {
@@ -58,8 +71,9 @@ export function register() {
         await drainWebhookDeliveries(prisma);
         // Терминальные доставки не копятся вечно; внутри — не чаще 6 часов.
         await maybePruneWebhookDeliveries(prisma);
-      } catch {
+      } catch (e) {
         // Недоставленный вебхук остаётся в outbox и будет повторён.
+        logError("[instrumentation] webhook drain tick failed", { err: serializeError(e) });
       }
     }, webhookEveryMs);
     timer.unref?.();

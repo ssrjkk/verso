@@ -33,6 +33,8 @@ test.describe.serial("v1 scope matrix + viewer ban", () => {
     const read = await createKey(page, `e2e-read-${Date.now()}`, "READ");
     const get = await page.request.get("/api/v1/posts", { headers: { "x-api-key": read.raw } });
     expect(get.status()).toBe(200);
+    // API-ключ не входит в ключ кэша URL: ответ не должен осесть в общем кэше.
+    expect(get.headers()["cache-control"]).toBe("no-store");
     // Контракт списка: окно + честный meta. Без meta клиент не может узнать,
     // что прочитал не всю коллекцию.
     const body = (await get.json()) as {

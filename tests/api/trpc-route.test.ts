@@ -34,6 +34,7 @@ describe("GET/POST /api/trpc/[trpc]", () => {
     const res = await GET(new Request(url("collection.list", { limit: 2 })));
 
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as Array<{ result: { data: { json: unknown } } }>;
     expect(body[0].result.data.json).toEqual([
       { id: "c1", name: "Статьи", slug: "posts", _count: { entries: 2 } },
@@ -84,6 +85,7 @@ describe("GET/POST /api/trpc/[trpc]", () => {
     );
 
     expect(res.status).toBe(403);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as Array<{
       error: { json: { data: { code: string }; message: string } };
     }>;
