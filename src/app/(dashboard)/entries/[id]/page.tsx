@@ -373,10 +373,12 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     onSuccess: async () => {
       setFeedback({ tone: "ok", text: "Откат выполнен" });
       setPendingRestore(null);
-      setHydrated(false);
-      setSeoHydrated(false);
+      // Сброс гидратации — только после того, как свежие данные уже в кэше:
+      // иначе повторная гидратация подхватила бы старую запись до конца refetch.
       await utils.entry.get.invalidate({ id });
       await utils.block.list.invalidate({ entryId: id });
+      setHydrated(false);
+      setSeoHydrated(false);
     },
     onError: (err) => setFeedback({ tone: "error", text: `Ошибка отката: ${errorReason(err)}` }),
   });
