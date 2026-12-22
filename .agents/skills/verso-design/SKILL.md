@@ -25,11 +25,16 @@
 
 ## Типографика
 
-- `Playfair Display` → `--font-display` (заголовки, крупные цифры),
-  `Inter` → `--font-body` (интерфейс и текст), `IBM Plex Mono` → `--font-mono`
-  (индексы, статусы, API, клавиши). Подключены через `next/font/google` в
-  `src/app/layout.tsx`, сабсеты `latin` + `cyrillic` у всех трёх; у Plex Mono
-  веса 400/500/600.
+- `Playfair Display` → `--font-display` (бренд и заголовки интерфейса),
+  `Inter` → `--font-body` (интерфейс и текст), `Literata` → `--font-editorial`
+  (редакторский текст публичных страниц и превью блоков), `JetBrains Mono` →
+  `--font-mono` (индексы, статусы, API, клавиши, код). Подключены через
+  `next/font/google` в `src/app/layout.tsx`, сабсеты `latin` + `cyrillic`
+  у всех четырёх; variable-начертания без фиксированных весов.
+- Внутри `.font-editorial` заголовки `h1–h3` переопределяются на Literata
+  (правило в `globals.css`), брендовый Playfair остаётся снаружи.
+- `time` и `table` получают `font-variant-numeric: tabular-nums`: цифры не
+  прыгают по ширине.
 - Заголовки держатся на `font-display` + отрицательном трекинге
   (`tracking-[-0.02em]`…`tracking-[-0.035em]`), технические подписи —
   `font-mono text-[9px]…text-[10px] uppercase tracking-[0.14em]…[0.2em]`.

@@ -314,6 +314,13 @@ describe("entry.update", () => {
     );
   });
 
+  it("пустой slug отклоняется: иначе запись остаётся без адреса", async () => {
+    await expect(
+      caller("MANAGER", db).entry.update({ id: "e1", slug: "" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.entry.update).not.toHaveBeenCalled();
+  });
+
   it("scheduledFor парсится, changeNote и version count+1", async () => {
     (db.revision.count as MockFn).mockResolvedValue(4);
     // Теги в снимке ревизии: имена берутся из relation'а, а не из сырого поля.

@@ -211,7 +211,11 @@ export function EntryForm({
   onSaved?: (id: string) => void;
   onCancel?: () => void;
 }) {
-  const isEdit = Boolean(initial?.id);
+  // Если создание прошло, а следующий шаг (SEO/теги) упал, повторное нажатие
+  // обязано обновлять уже созданную запись, а не плодить дубль.
+  const [createdId, setCreatedId] = useState<string | null>(null);
+  const editingId = initial?.id ?? createdId ?? undefined;
+  const inEditMode = Boolean(editingId);
   const { data: collections } = trpc.collection.list.useQuery();
   const createEntry = trpc.entry.create.useMutation();
   const updateEntry = trpc.entry.update.useMutation();
@@ -299,20 +303,19 @@ export function EntryForm({
       ...(seoTitle.trim() !== "" ? { seoTitle: seoTitle.trim() } : {}),
       ...(seoDescription.trim() !== "" ? { seoDescription: seoDescription.trim() } : {}),
     };
-    // При редактировании поле отправляется всегда: null явно снимает
-    // расписание. При создании null не нужен — update вызывается только
-    // если есть что сохранять.
-    if (isEdit) extras.scheduledFor = scheduledIso;
+    // В режиме редактирования поле отправляется всегда: null явно снимает
+    // расписание. После первого создания update тоже допустим.
+    if (inEditMode) extras.scheduledFor = scheduledIso;
     else if (scheduledIso) extras.scheduledFor = scheduledIso;
     const tagList = tags
       .split(",")
       .map((t) => t.trim())
       .filter(Boolean);
     try {
-      let id = initial?.id;
-      if (isEdit && id) {
+      let id = editingId;
+      if (editingId) {
         await updateEntry.mutateAsync({
-          id,
+          id: editingId,
           title,
           ...(finalSlug ? { slug: finalSlug } : {}),
           // Пустая строка очищает поле: undefined означал бы «не трогать»,
@@ -336,8 +339,11 @@ export function EntryForm({
           fieldsJson: normalizedFieldsJson,
         });
         id = created.id;
-        if (id && Object.keys(extras).length > 0) {
-          await updateEntry.mutateAsync({ id, ...extras });
+        // Запоминаем сразу: если следующий шаг упадёт, повторная попытка
+        // пойдёт в update, а не создаст вторую запись.
+        setCreatedId(created.id);
+        if (Object.keys(extras).length > 0) {
+          await updateEntry.mutateAsync({ id: created.id, ...extras });
         }
       }
       if (id) {
@@ -380,12 +386,12 @@ export function EntryForm({
             setCollectionId(e.target.value);
             // Значения полей принадлежат выбранной коллекции: при смене
             // коллекции в режиме создания не переносим чужие ключи.
-            if (!isEdit) {
+            if (!inEditMode) {
               setValues({});
               setFieldsJson("{}");
               setErrors({});
             }
-          }} className={inputCls} disabled={isEdit}>
+          }} className={inputCls} disabled={inEditMode}>
             <option value="">— выберите —</option>
             {(collections ?? []).map((c) => (
               <option key={c.id} value={c.id}>
@@ -471,7 +477,7 @@ export function EntryForm({
           aria-busy={saving}
           className="rounded-sm bg-accent-strong px-5 py-2.5 text-sm font-semibold text-white hover:bg-accent-deep disabled:opacity-50"
         >
-          {saving ? "Сохранение…" : isEdit ? "Сохранить" : "Создать"}
+          {saving ? "Сохранение…" : inEditMode ? "Сохранить" : "Создать"}
         </button>
         {onCancel && (
           <button onClick={onCancel} disabled={saving} className="rounded-sm border px-5 py-2.5 text-sm disabled:opacity-50">

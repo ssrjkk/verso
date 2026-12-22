@@ -195,7 +195,7 @@ export const entryRouter = createTRPCRouter({
       z.object({
         id: z.string(),
         title: z.string().min(1, "Заголовок: обязательное поле").max(ENTRY_TITLE_MAX, `Заголовок: не длиннее ${ENTRY_TITLE_MAX} символов`).optional(),
-        slug: z.string().max(ENTRY_SLUG_MAX, `Slug: не длиннее ${ENTRY_SLUG_MAX} символов`).optional(),
+        slug: z.string().min(1, "Slug: не может быть пустым").max(ENTRY_SLUG_MAX, `Slug: не длиннее ${ENTRY_SLUG_MAX} символов`).optional(),
         excerpt: z.string().max(5000, "Анонс: не длиннее 5000 символов").optional(),
         status: EntryStatus.optional(),
         fieldsJson: z.string().max(200_000, "Поля записи: не длиннее 200000 символов").optional(),

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, Inter, Playfair_Display } from "next/font/google";
+import { Inter, JetBrains_Mono, Literata, Playfair_Display } from "next/font/google";
 import { ThemeProvider } from "next-themes";
 import "./globals.css";
 import { Providers } from "./providers";
@@ -14,9 +14,13 @@ const inter = Inter({
   variable: "--font-body",
   display: "swap",
 });
-const plexMono = IBM_Plex_Mono({
+const literata = Literata({
   subsets: ["latin", "cyrillic"],
-  weight: ["400", "500", "600"],
+  variable: "--font-editorial",
+  display: "swap",
+});
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin", "cyrillic"],
   variable: "--font-mono",
   display: "swap",
 });
@@ -52,7 +56,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ru" suppressHydrationWarning>
-      <body className={`${playfair.variable} ${inter.variable} ${plexMono.variable} antialiased`}>
+      <body className={`${playfair.variable} ${inter.variable} ${literata.variable} ${jetbrainsMono.variable} antialiased`}>
         <ThemeProvider attribute="class" defaultTheme="light" enableSystem>
           <Providers>{children}</Providers>
         </ThemeProvider>

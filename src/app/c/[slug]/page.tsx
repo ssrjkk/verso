@@ -113,7 +113,7 @@ export default async function PublicCollectionPage({ params, searchParams }: Pro
       </header>
 
       <main className="mx-auto w-full max-w-4xl px-6 py-10 sm:py-14">
-        <header className="max-w-2xl">
+        <header className="max-w-2xl font-editorial">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-accent-ink dark:text-accent-soft">
             Коллекция · {collection.total}{" "}
             {pluralRu(collection.total, "публикация", "публикации", "публикаций")}
@@ -130,7 +130,7 @@ export default async function PublicCollectionPage({ params, searchParams }: Pro
         </header>
 
         {collection.entries.length > 0 ? (
-          <ul className="mt-10 border-t border-ink-950/20 dark:border-white/20" role="list">
+          <ul className="mt-10 border-t border-ink-950/20 font-editorial dark:border-white/20" role="list">
             {collection.entries.map((entry, index) => {
               const date = entry.publishedAt ?? entry.updatedAt;
               return (

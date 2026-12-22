@@ -76,4 +76,34 @@ describe("EntryForm: редактирование", () => {
     expect(screen.getByRole("alert").textContent).toContain("Запись изменена другим пользователем");
     expect(mutation("entry.setTags").mutateAsync).not.toHaveBeenCalled();
   });
+
+  it("после сбоя setTags повторное сохранение обновляет созданную запись, а не дублирует", async () => {
+    setQuery("collection.list", {
+      data: [{ id: "c1", name: "Статьи", slug: "posts", schemaJson: "[]" }],
+    });
+    setMutation("entry.create", { result: { id: "e2" } });
+    setMutation("entry.update", { result: { id: "e2" } });
+    setMutation("entry.setTags", { error: new Error("db down") });
+
+    render(<EntryForm />);
+    await userEvent.selectOptions(screen.getByLabelText("Коллекция *"), "c1");
+    await userEvent.type(screen.getByLabelText("Заголовок *"), "Новая запись");
+    await userEvent.click(screen.getByRole("button", { name: "Создать" }));
+
+    expect(mutation("entry.create").mutateAsync).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("alert").textContent).toContain("db down");
+
+    // Вторая попытка: запись уже существует, значит update, а не create.
+    setMutation("entry.setTags", { result: { ok: true } });
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    expect(mutation("entry.create").mutateAsync).toHaveBeenCalledTimes(1);
+    expect(mutation("entry.update").mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "e2" }),
+    );
+    expect(mutation("entry.setTags").mutateAsync).toHaveBeenLastCalledWith({
+      entryId: "e2",
+      tags: [],
+    });
+  });
 });

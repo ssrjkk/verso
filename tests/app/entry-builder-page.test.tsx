@@ -86,7 +86,7 @@ beforeEach(() => {
   resetTrpcMock();
   seedQueries();
   setMutation("entry.restoreRevision", { result: { id: "e1" } });
-  setMutation("block.upsertMany", { result: { ok: true } });
+  setMutation("block.upsertMany", { result: serverBlocks });
 });
 
 afterEach(() => {

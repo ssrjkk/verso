@@ -148,7 +148,7 @@ export default async function PublicEntryPage({ params }: Props) {
       </header>
 
       <main className="mx-auto w-full max-w-4xl px-6 py-10 sm:py-14">
-        <article className="flex flex-col gap-8">
+        <article className="flex flex-col gap-8 font-editorial">
           <header className="max-w-2xl">
             <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-accent-ink dark:text-accent-soft">
               {entry.collection.name}

@@ -240,7 +240,7 @@ describe("SKILL.md описывает текущую тему", () => {
   });
 
   it("гарнитуры и defaultTheme взяты из layout.tsx", () => {
-    expect(fonts.length).toBe(3);
+    expect(fonts.length).toBe(4);
     for (const family of fonts) {
       expect(skill, `SKILL не упоминает гарнитуру ${family}`).toContain(family);
       expect(layout, `${family} не подключена в layout.tsx`).toContain(family.replace(/ /g, "_"));

@@ -5,7 +5,8 @@
 @theme {
   --font-display: "Playfair Display", "Iowan Old Style", Georgia, serif;
   --font-body: "Inter", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+  --font-mono: "JetBrains Mono", "SFMono-Regular", Consolas, monospace;
+  --font-editorial: "Literata", "Iowan Old Style", Georgia, serif;
 
   --color-paper: #ffffff;
   --color-paper-raised: #ffffff;
@@ -60,6 +61,19 @@ h3,
   font-family: var(--font-display);
   font-optical-sizing: auto;
   text-wrap: balance;
+}
+
+/* Редакторский текст публичных страниц и превью: Literata вместо брендового
+   Playfair. Селектор с :where() специфичнее правила h1/h2/h3 выше, но слабее
+   любого явного класса на элементе. */
+.font-editorial :where(h1, h2, h3) {
+  font-family: var(--font-editorial);
+}
+
+/* Цифры дат и таблиц не должны прыгать по ширине при обновлении. */
+time,
+table {
+  font-variant-numeric: tabular-nums;
 }
 
 p {

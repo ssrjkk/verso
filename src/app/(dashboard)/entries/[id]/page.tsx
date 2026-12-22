@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { use, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   DndContext,
   closestCenter,
@@ -26,6 +26,7 @@ import OgPreview from "@/components/seo/OgPreview";
 import { isValidSlug } from "@/lib/slug";
 import { errorReason } from "@/lib/trpc-error";
 import { dateTimeLocalToIso, toDateTimeLocalValue } from "@/lib/datetime";
+import { reconcileSavedBlockIds } from "@/lib/block-ids";
 import {
   BLOCK_TYPES,
   BLOCK_TYPE_LABELS,
@@ -331,15 +332,24 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     setSeoHydrated(true);
   }
 
+  // Порядок блоков на момент запроса: ответ приходит по индексам, но за время
+  // запроса список могли переставить. Сопоставляем id по cid, а не по позиции.
+  const sentCids = useRef<string[]>([]);
   const saveBlocks = trpc.block.upsertMany.useMutation({
     onSuccess: async (saved) => {
       setFeedback({ tone: "ok", text: "Блоки сохранены" });
       // Сервер пересоздаёт все блоки (content.ts:81-88) и отдаёт новые id в
       // том же порядке, что прилетел в payload. Без сверки локальный блок
       // навсегда остался бы «без серверного id» и флаг несохранённого не
-      // гас. Правки, сделанные во время запроса, не затираются: берём только
-      // id, позиции сопоставлены по индексу.
-      setBlocks((prev) => prev.map((b, i) => ({ ...b, id: saved[i]?.id ?? b.id })));
+      // гас. Правки и перестановки, сделанные во время запроса, не затираются:
+      // id кладём в тот блок, который реально уходил на сервер.
+      setBlocks((prev) =>
+        reconcileSavedBlockIds(
+          prev,
+          sentCids.current,
+          saved.map((row) => row.id),
+        ),
+      );
       await utils.block.list.invalidate({ entryId: id });
       await utils.entry.get.invalidate({ id });
     },
@@ -422,6 +432,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
 
   function handleSave() {
     setFeedback(null);
+    sentCids.current = blocks.map((b) => b.cid);
     saveBlocks.mutate({
       entryId: id,
       blocks: blocks.map((b, i) => ({
@@ -585,7 +596,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
       {/* Превью */}
       <section className="print-clean rounded-sm border p-5">
         <h2 className="font-display mb-3 text-xl font-bold">Превью</h2>
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 font-editorial">
           {blocks.filter((b) => b.isVisible).length === 0 ? (
             <div className="text-sm opacity-60">Нет видимых блоков для превью</div>
           ) : null}
