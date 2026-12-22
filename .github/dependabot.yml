@@ -41,6 +41,10 @@ updates:
       # v13 создал бы вторую нативную копию; вернуться после обновления адаптера.
       - dependency-name: "better-sqlite3"
         versions: [">=13"]
+      # @types/node следует младшему поддерживаемому рантайму (22, DECISIONS §47):
+      # типы 24/26 разрешили бы API, которых нет на Node 22. Патчи 22.x идут.
+      - dependency-name: "@types/node"
+        versions: [">=23"]
 
   - package-ecosystem: "github-actions"
     directory: "/"

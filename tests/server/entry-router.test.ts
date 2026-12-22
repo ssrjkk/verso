@@ -93,7 +93,7 @@ describe("entry list/get", () => {
         collection: { select: { id: true, name: true, slug: true } },
         stage: { select: { id: true, name: true } },
         tags: { include: { tag: true } },
-        author: { select: { id: true, name: true, email: true } },
+        author: { select: { id: true, name: true } },
       },
       orderBy: { updatedAt: "desc" },
       take: 10,

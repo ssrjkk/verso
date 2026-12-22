@@ -88,6 +88,9 @@ function makeDb() {
       update: vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({ id: "m1", ...data })),
       deleteMany: vi.fn(async () => ({ count: 2 })),
       delete: vi.fn(async () => ({ id: "m1" })),
+      count: vi.fn(async () => 0),
+      groupBy: vi.fn(async () => []),
+      aggregate: vi.fn(async () => ({ _sum: { sizeBytes: null } })),
     },
     redirect: {
       findMany: vi.fn(async () => []),
@@ -341,14 +344,16 @@ describe("media router", () => {
     expect(db.mediaAsset.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["m1", "m2"] } } });
   });
 
-  it("stats: считает total, байты и типы", async () => {
-    (db.mediaAsset.findMany as MockFn).mockResolvedValue([
-      { mimeType: "image/png", sizeBytes: 10 },
-      { mimeType: "image/jpeg", sizeBytes: 20 },
-      { mimeType: "application/pdf", sizeBytes: 30 },
-      { mimeType: "video/mp4", sizeBytes: 40 },
-      { mimeType: "text/plain", sizeBytes: 50 },
+  it("stats: считает total, байты и типы агрегатами SQLite", async () => {
+    (db.mediaAsset.count as MockFn).mockResolvedValue(5);
+    (db.mediaAsset.groupBy as MockFn).mockResolvedValue([
+      { mimeType: "image/png", _count: { _all: 1 } },
+      { mimeType: "image/jpeg", _count: { _all: 1 } },
+      { mimeType: "application/pdf", _count: { _all: 1 } },
+      { mimeType: "video/mp4", _count: { _all: 1 } },
+      { mimeType: "text/plain", _count: { _all: 1 } },
     ]);
+    (db.mediaAsset.aggregate as MockFn).mockResolvedValue({ _sum: { sizeBytes: 150 } });
     await expect(caller("VIEWER", db).media.stats()).resolves.toEqual({
       total: 5,
       totalBytes: 150,
@@ -357,6 +362,8 @@ describe("media router", () => {
       video: 1,
       other: 1,
     });
+    // Строки целиком не читаются: только count/groupBy/aggregate.
+    expect(db.mediaAsset.findMany).not.toHaveBeenCalled();
   });
 });
 

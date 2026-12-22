@@ -440,9 +440,10 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
       id,
       title: title || undefined,
       slug: slug || undefined,
-      excerpt: excerpt || undefined,
-      seoTitle: seoTitle || undefined,
-      seoDescription: seoDescription || undefined,
+      // Пустая строка очищает поле: undefined означал бы «не трогать».
+      excerpt,
+      seoTitle,
+      seoDescription,
       // Пустая строка → null: поле можно снять, а не только заменить.
       ogImageUrl: ogImage.trim() || null,
       canonicalUrl: canonicalUrl.trim() || null,

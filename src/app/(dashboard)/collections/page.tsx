@@ -25,7 +25,7 @@ const inputCls =
 export default function CollectionsPage() {
   const utils = trpc.useUtils();
   const { data: session } = useSession();
-  // Те же три ступени, что на сервере (src/server/trpc.ts:52-79): показывать
+  // Те же три ступени, что на сервере (src/server/trpc.ts:90-120): показывать
   // кнопку, которая гарантированно вернёт FORBIDDEN, — значит учить пользователя,
   // что он что-то сломал. Разрешения по-прежнему проверяет сервер.
   const role = roleOf(session?.user as { role?: string } | undefined);

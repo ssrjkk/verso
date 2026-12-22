@@ -226,17 +226,22 @@ export const mediaRouter = createTRPCRouter({
       return result;
     }),
   stats: protectedProcedure.query(async ({ ctx }) => {
-    const assets = await ctx.prisma.mediaAsset.findMany({ select: { mimeType: true, sizeBytes: true } });
-    const total = assets.length;
-    const totalBytes = assets.reduce((s, a) => s + a.sizeBytes, 0);
+    // Не выгружаем все строки в память: считает SQLite, сюда приходят только
+    // агрегаты (медиатека растёт вместе с загрузками).
+    const [total, groups, bytes] = await Promise.all([
+      ctx.prisma.mediaAsset.count(),
+      ctx.prisma.mediaAsset.groupBy({ by: ["mimeType"], _count: { _all: true } }),
+      ctx.prisma.mediaAsset.aggregate({ _sum: { sizeBytes: true } }),
+    ]);
     const byType = { image: 0, pdf: 0, video: 0, other: 0 };
-    for (const a of assets) {
-      if (a.mimeType.startsWith("image/")) byType.image++;
-      else if (a.mimeType === "application/pdf") byType.pdf++;
-      else if (a.mimeType.startsWith("video/")) byType.video++;
-      else byType.other++;
+    for (const group of groups) {
+      const count = group._count._all;
+      if (group.mimeType.startsWith("image/")) byType.image += count;
+      else if (group.mimeType === "application/pdf") byType.pdf += count;
+      else if (group.mimeType.startsWith("video/")) byType.video += count;
+      else byType.other += count;
     }
-    return { total, totalBytes, ...byType };
+    return { total, totalBytes: bytes._sum.sizeBytes ?? 0, ...byType };
   }),
 });
 

@@ -257,6 +257,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
                           scheduledFor: e.scheduledFor,
                           seoTitle: e.seoTitle,
                           seoDescription: e.seoDescription,
+                          updatedAt: e.updatedAt,
                         })
                       }
                       className="rounded-sm border px-2 py-1 text-xs hover:border-accent"

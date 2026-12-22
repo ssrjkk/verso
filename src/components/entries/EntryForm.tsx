@@ -51,6 +51,8 @@ export type EntryFormInitial = {
   scheduledFor?: string | Date | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
+  /** updatedAt прочитанной версии: оптимистичная блокировка при сохранении. */
+  updatedAt?: string | Date;
 };
 
 const inputCls =
@@ -313,9 +315,17 @@ export function EntryForm({
           id,
           title,
           ...(finalSlug ? { slug: finalSlug } : {}),
-          excerpt: excerpt || undefined,
+          // Пустая строка очищает поле: undefined означал бы «не трогать»,
+          // и стереть анонс/SEO из формы было бы нельзя.
+          excerpt,
           fieldsJson: normalizedFieldsJson,
+          seoTitle: seoTitle.trim(),
+          seoDescription: seoDescription.trim(),
           ...extras,
+          // Кто-то мог сохраниться раньше: CONFLICT вместо тихой потери правок.
+          expectedUpdatedAt: initial?.updatedAt
+            ? new Date(initial.updatedAt).toISOString()
+            : undefined,
         });
       } else {
         const created = await createEntry.mutateAsync({

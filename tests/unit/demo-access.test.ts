@@ -23,6 +23,31 @@ describe("demo access", () => {
     expect(() => assertSeedAllowed({})).not.toThrow();
   });
 
+  it("публичный URL приложения требует SEED_ALLOW даже без NODE_ENV=production", () => {
+    expect(() =>
+      assertSeedAllowed({ NEXT_PUBLIC_APP_URL: "https://cms.example.com" }),
+    ).toThrow(/Refusing to seed demo users for public host cms\.example\.com/);
+    expect(() =>
+      assertSeedAllowed({ BETTER_AUTH_URL: "http://192.168.1.10:3000" }),
+    ).toThrow(/192\.168\.1\.10/);
+    expect(() =>
+      assertSeedAllowed({
+        NEXT_PUBLIC_APP_URL: "https://cms.example.com",
+        SEED_ALLOW: "1",
+      }),
+    ).not.toThrow();
+  });
+
+  it("localhost и мусорный URL не считаются боевым инстансом", () => {
+    expect(() =>
+      assertSeedAllowed({
+        BETTER_AUTH_URL: "http://localhost:3000",
+        NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000",
+      }),
+    ).not.toThrow();
+    expect(() => assertSeedAllowed({ BETTER_AUTH_URL: "not a url" })).not.toThrow();
+  });
+
   it("форма входа не подставляет демо-креды в production", () => {
     expect(demoCredentials("production")).toEqual({ email: "", password: "" });
   });

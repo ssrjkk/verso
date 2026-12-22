@@ -191,4 +191,30 @@ describe("RBAC: реальные процедуры, без БД", () => {
     await expect(c.entry.create({ collectionId: "c1", title: "T" })).resolves.toMatchObject({ id: "e1" });
     await expect(c.collection.create({ name: "N" })).resolves.toMatchObject({ id: "c1" });
   });
+
+  it("Prisma-коды переводятся в tRPC-ошибки, прочие не маскируются", async () => {
+    const cases = [
+      ["P2025", "NOT_FOUND"],
+      ["P2002", "CONFLICT"],
+      ["P2003", "BAD_REQUEST"],
+    ] as const;
+    for (const [prismaCode, trpcCode] of cases) {
+      const update = vi
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error(prismaCode), { code: prismaCode }));
+      await expect(
+        caller("MANAGER", { editorialTask: { update } } as never).task.toggle({
+          id: "t1",
+          status: "DONE",
+        }),
+      ).rejects.toMatchObject({ code: trpcCode });
+    }
+
+    const boom = new Error("boom");
+    await expect(
+      caller("MANAGER", {
+        editorialTask: { update: vi.fn().mockRejectedValueOnce(boom) },
+      } as never).task.toggle({ id: "t1", status: "DONE" }),
+    ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR", message: "boom" });
+  });
 });

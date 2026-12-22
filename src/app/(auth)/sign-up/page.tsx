@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthShell } from "@/components/auth-shell";
 import { signUp } from "@/lib/auth-client";
+import { MIN_PASSWORD_LENGTH } from "@/lib/password-policy";
 
 const inputClass =
   "w-full rounded-sm border border-ink-950/20 bg-paper-raised px-3 py-2.5 text-sm outline-none transition-colors placeholder:text-stone-400 focus:border-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent dark:border-white/15 dark:bg-white/5 dark:placeholder:text-stone-500 dark:focus:border-accent-soft dark:focus-visible:ring-accent-soft";
@@ -21,7 +22,7 @@ export default function SignUpPage() {
   return (
     <AuthShell
       title="Регистрация"
-      subtitle="Создайте аккаунт. Первый пользователь пустой установки становится администратором."
+      subtitle="Создайте аккаунт. Новый пользователь получает роль VIEWER: чтение без права редактирования."
       footer={
         <>
           Уже есть аккаунт?{" "}
@@ -100,10 +101,10 @@ export default function SignUpPage() {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           type="password"
-          placeholder="минимум 8 символов"
+          placeholder={`минимум ${MIN_PASSWORD_LENGTH} символов`}
           autoComplete="new-password"
           required
-          minLength={8}
+          minLength={MIN_PASSWORD_LENGTH}
           aria-invalid={err ? true : undefined}
           aria-describedby="signup-password-hint"
           className={inputClass}
@@ -112,7 +113,7 @@ export default function SignUpPage() {
           id="signup-password-hint"
           className="font-mono text-[9px] uppercase tracking-[0.12em] text-stone-600 dark:text-stone-400"
         >
-          Минимум 8 символов
+          Минимум {MIN_PASSWORD_LENGTH} символов
         </p>
         {err && (
           <p role="alert" className="text-sm text-red-700 dark:text-red-400">

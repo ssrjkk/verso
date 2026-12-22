@@ -26,6 +26,8 @@ delivery. The full Russian documentation is in [README.ru.md](README.ru.md).
 - Headless intake: public form endpoint with server-side schema validation,
   honeypot, per-IP rate limit and a body cap.
 - Transactional webhook outbox with retries and SSRF-safe delivery.
+- Prometheus metrics at `GET /api/metrics` (cron secret), structured JSON
+  server logs, and a TTL cache for SEO redirect lookups.
 - ADMIN, MANAGER and VIEWER roles with last-admin protection.
 
 ## Quick start
@@ -85,6 +87,10 @@ disappearing from the summary is a failure.
   `published`, `remaining` and `ids` in the response, so a monitor can see that
   a backlog is still draining. The next tick takes the rest.
 - `POST /api/cron/webhooks` drains pending outbox deliveries.
+- `GET /api/metrics` returns Prometheus text metrics (entries by status,
+  webhook deliveries and overdue age, submissions, media count/bytes, uptime)
+  behind the same `Authorization: Bearer ${CRON_SECRET}`; `503` without a
+  configured secret, `401` with a wrong one, always `no-store`.
 - Webhook events are `entry.published`, `entry.updated` and `form.submitted`;
   each endpoint subscribes to a comma-separated subset.
 

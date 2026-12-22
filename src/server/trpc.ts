@@ -49,10 +49,45 @@ const t = initTRPC.context<TRPCContext>().create({
 
 export const createCallerFactory = t.createCallerFactory;
 export const createTRPCRouter = t.router;
-export const publicProcedure = t.procedure;
+
+// Prisma-коды, доходящие до клиента, переводятся в коды tRPC: иначе
+// `update`/`delete` по несуществующему id дают INTERNAL_SERVER_ERROR (P2025),
+// гонка на уникальном поле — 500 вместо 409 (P2002), а удаление связанной
+// строки — 500 вместо 400 (P2003). tRPC отдаёт ошибку резолвера не
+// исключением, а `{ ok: false, error }`, где исходная ошибка лежит в `cause`;
+// поэтому смотрим на результат `next()`, а не на try/catch. Уже собранные
+// TRPCError проходят как есть, прочие ошибки не маскируются.
+const prismaErrors = t.middleware(async ({ next }) => {
+  const result = await next();
+  if (result.ok) return result;
+  const wrapped = result.error;
+  const code = (wrapped.cause as { code?: unknown } | undefined)?.code;
+  if (code === "P2025") {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена", cause: wrapped });
+  }
+  if (code === "P2002") {
+    throw new TRPCError({
+      code: "CONFLICT",
+      message: "Нарушено ограничение уникальности",
+      cause: wrapped,
+    });
+  }
+  if (code === "P2003") {
+    throw new TRPCError({
+      code: "BAD_REQUEST",
+      message: "Связанная запись не существует",
+      cause: wrapped,
+    });
+  }
+  throw wrapped;
+});
+
+const baseProcedure = t.procedure.use(prismaErrors);
+
+export const publicProcedure = baseProcedure;
 
 // Доступно всем авторизованным (ADMIN, MANAGER, VIEWER — чтение)
-export const protectedProcedure = t.procedure.use(({ ctx, next }) => {
+export const protectedProcedure = baseProcedure.use(({ ctx, next }) => {
   if (!ctx.user) {
     throw new TRPCError({ code: "UNAUTHORIZED", message: "Требуется авторизация" });
   }

@@ -8,7 +8,7 @@ export function roleOf(user: { role?: string | null } | undefined | null): Clien
 }
 
 /**
- * Зеркало серверных шлюзов из src/server/trpc.ts:52-79
+ * Зеркало серверных шлюзов из src/server/trpc.ts:90-120
  * (protectedProcedure / editorProcedure / adminProcedure).
  *
  * Прячет в интерфейсе то, что сервер всё равно отвергнет FORBIDDEN: кнопка,
