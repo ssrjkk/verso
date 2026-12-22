@@ -35,6 +35,7 @@ export default function MediaPage() {
   const deferredQ = useDeferredValue(q);
   const [folder, setFolder] = useState("all");
   const [type, setType] = useState<(typeof TYPES)[number]>("all");
+  const [limit, setLimit] = useState(200);
   const [uploadFolder, setUploadFolder] = useState("root");
   const [altText, setAltText] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -46,6 +47,7 @@ export default function MediaPage() {
     {
       folder: folder === "all" ? undefined : folder,
       search: deferredQ || undefined,
+      limit,
     },
     { enabled: isEditor },
   );
@@ -281,6 +283,26 @@ export default function MediaPage() {
           </div>
         ))}
       </div>
+      {stats && items.length < stats.total ? (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="opacity-60">
+            Показано {items.length} из {stats.total}
+          </span>
+          {limit < 1000 ? (
+            <button
+              type="button"
+              onClick={() => setLimit((value) => Math.min(value + 200, 1000))}
+              className="rounded-sm border px-3 py-1 text-xs font-semibold hover:border-accent"
+            >
+              Показать ещё
+            </button>
+          ) : (
+            <span className="text-xs opacity-60">
+              Уточните папку или поиск: больше 1000 файлов за раз не отдаётся
+            </span>
+          )}
+        </div>
+      ) : null}
       {!listQuery.isPending && !listQuery.isError && !filtered.length && (
         <p className="text-sm opacity-60">
           {items.length ? "Нет файлов выбранного типа" : "Ничего не найдено"}

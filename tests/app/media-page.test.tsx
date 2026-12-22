@@ -151,23 +151,32 @@ describe("медиатека: фильтры", () => {
     fireEvent.change(screen.getByLabelText("Тип файла"), { target: { value: "pdf" } });
     expect(screen.queryByAltText("Обложка выпуска")).toBeNull();
     expect(screen.getByText("otchet.pdf")).toBeTruthy();
-    expect(calls()).toEqual({ folder: undefined, search: undefined });
+    expect(calls()).toEqual({ folder: undefined, search: undefined, limit: 200 });
   });
 
   it("папка уходит в запрос, «Все папки» — undefined", () => {
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "blog" } });
-    expect(queryArgs("media.list")?.[0]).toEqual({ folder: "blog", search: undefined });
+    expect(queryArgs("media.list")?.[0]).toEqual({ folder: "blog", search: undefined, limit: 200 });
     fireEvent.change(screen.getByLabelText("Папка"), { target: { value: "all" } });
-    expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: undefined });
+    expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: undefined, limit: 200 });
   });
 
   it("поиск уходит на сервер как search", async () => {
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Поиск"), { target: { value: "otchet" } });
     await waitFor(() =>
-      expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: "otchet" }),
+      expect(queryArgs("media.list")?.[0]).toEqual({ folder: undefined, search: "otchet", limit: 200 }),
     );
+  });
+
+  it("неполная страница предлагает показать ещё и поднимает limit", () => {
+    setQuery("media.list", { data: [IMG] });
+    setQuery("media.stats", { data: { ...STATS, total: 5 } });
+    render(<MediaPage />);
+    expect(screen.getByText("Показано 1 из 5")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
+    expect(queryArgs("media.list")?.[0]).toMatchObject({ limit: 400 });
   });
 });
 

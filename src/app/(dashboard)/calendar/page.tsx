@@ -200,6 +200,13 @@ export default function CalendarPage() {
         </div>
       </div>
 
+      {allEntries.length >= 1000 ? (
+        <p className="rounded-sm border border-yellow-500/40 p-3 text-sm">
+          В календарь загружены первые 1000 записей — часть может быть скрыта.
+          Уточните период или уменьшите объём данных.
+        </p>
+      ) : null}
+
       {(entriesQuery.isError || tasksQuery.isError) && (
         <div
           role="alert"

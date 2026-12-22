@@ -90,6 +90,14 @@ afterEach(() => {
 });
 
 describe("календарь: роли", () => {
+  it("выборка на потолке 1000 предупреждает о возможном усечении", () => {
+    const many = Array.from({ length: 1000 }, (_, i) => ({ ...ENTRY, id: `e${i}` }));
+    setQuery("entry.list", { data: many });
+    setQuery("task.list", { data: [] });
+    render(<CalendarPage />);
+    expect(screen.getByText(/первые 1000 записей/i)).toBeTruthy();
+  });
+
   it("наблюдателю не дают форму задачи, но объясняют почему", () => {
     asUser(VIEWER);
     render(<CalendarPage />);

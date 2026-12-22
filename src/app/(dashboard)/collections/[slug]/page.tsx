@@ -40,6 +40,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
   const [status, setStatus] = useState<StatusFilter>("ALL");
   const [search, setSearch] = useState("");
   const [tag, setTag] = useState("");
+  const [limit, setLimit] = useState(200);
   const [showCreate, setShowCreate] = useState(false);
   const [editing, setEditing] = useState<EntryFormInitial | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
@@ -55,6 +56,7 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
       collectionId: collection?.id ?? "",
       ...(status === "ALL" ? {} : { status }),
       ...(search.trim() !== "" ? { search: search.trim() } : {}),
+      limit,
     },
     { enabled: Boolean(collection?.id) },
   );
@@ -301,6 +303,24 @@ export default function CollectionDetail({ params }: { params: Promise<{ slug: s
             })}
           </tbody>
         </table>
+        {(entries?.length ?? 0) >= limit ? (
+          <div className="flex flex-wrap items-center gap-3 border-t px-4 py-3 text-sm">
+            <span className="opacity-60">Показано {entries?.length ?? 0}</span>
+            {limit < 1000 ? (
+              <button
+                type="button"
+                onClick={() => setLimit((value) => Math.min(value + 200, 1000))}
+                className="rounded-sm border px-3 py-1 text-xs font-semibold hover:border-accent"
+              >
+                Показать ещё
+              </button>
+            ) : (
+              <span className="text-xs opacity-60">
+                Первые 1000 записей; уточните поиск, статус или тег
+              </span>
+            )}
+          </div>
+        ) : null}
         {!isLoading && !entriesError && !filtered.length && (
           <div className="p-6 text-center">
             <p className="font-bold">Ничего не найдено</p>

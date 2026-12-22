@@ -157,7 +157,7 @@ describe("/collections/[slug] — состояния данных", () => {
 describe("/collections/[slug] — фильтры и таблица", () => {
   it("статус и поиск уходят в запрос, «Все статусы» — нет", async () => {
     renderPage();
-    expect(queryArgs("entry.list")?.[0]).toEqual({ collectionId: "c1" });
+    expect(queryArgs("entry.list")?.[0]).toEqual({ collectionId: "c1", limit: 200 });
 
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Статус" }), "PUBLISHED");
     await waitFor(() =>
@@ -172,6 +172,14 @@ describe("/collections/[slug] — фильтры и таблица", () => {
       const arg = queryArgs("entry.list")?.[0] as Record<string, unknown>;
       expect("status" in arg).toBe(false);
     });
+  });
+
+  it("полная страница списка предлагает показать ещё и поднимает limit", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => entry({ id: `e${i}`, title: `T${i}` }));
+    setQuery("entry.list", { data: many });
+    renderPage();
+    await userEvent.click(screen.getByRole("button", { name: "Показать ещё" }));
+    expect(queryArgs("entry.list")?.[0]).toMatchObject({ limit: 400 });
   });
 
   it("фильтр по тегу режет список на клиенте без нового запроса", async () => {
