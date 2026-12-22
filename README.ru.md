@@ -77,7 +77,7 @@ Verso выглядит как редакционный стол, а не SaaS-ш
 - **Планировщик:** условный статусный флип в транзакции → параллельный запуск даёт ровно 1 ревизию / 1 вебхук на запись.
 - **Outbox вебхуков:** событие пишется в транзакции контента, claim/lease не даёт отправить строку дважды при параллельных тиках и инстансах; backoff хранится в БД и переживает рестарт. Гарантия at-least-once — получатель должен быть идемпотентным.
 - **A11y:** проверка axe `0 serious/critical` на ключевых страницах в light/dark, контраст ≥ 4.5:1 для обычного текста, видимое фокус-кольцо, клавиатурные сценарии (в т.ч. DnD). В e2e снимаются скриншоты 12 страниц в 3 вьюпортах и 2 темах; автоматически проверяется горизонтальный overflow, снимки остаются артефактом для ревью, а не «визуальным диффом».
-- **Базовые headers:** `nosniff`, `Referrer-Policy`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` (+ `sandbox` для uploads), `poweredByHeader: false`; контракт закреплён e2e-тестом.
+- **Базовые headers:** CSP (`default-src 'self'`, `object-src 'none'`, `base-uri 'none'`, `form-action 'self'`, `frame-ancestors 'self'`; `unsafe-inline` для script/style — nonce требует динамического рендера всех страниц), `nosniff`, `Referrer-Policy`, `X-Frame-Options: SAMEORIGIN`, `Permissions-Policy` (+ `sandbox` для uploads), `poweredByHeader: false`; контракт закреплён e2e-тестом.
 - **SQLite:** миграции с baseline вместо `db push`, индексы под горячие запросы, `WAL` + `synchronous=NORMAL` + `foreign_keys=ON` + `busy_timeout=5000`; backup/restore и обновление — в [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md).
 
 Подробности и компромиссы — в [`docs/DECISIONS.md`](docs/DECISIONS.md) (проблема → решение → почему → цена).

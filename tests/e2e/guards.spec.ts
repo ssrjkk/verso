@@ -39,4 +39,13 @@ test("security headers -> базовый контракт", async ({ request }) 
   expect(headers["x-frame-options"]).toBe("SAMEORIGIN");
   expect(headers["permissions-policy"]).toBe("camera=(), microphone=(), geolocation=()");
   expect(headers["x-powered-by"]).toBeUndefined();
+
+  const csp = headers["content-security-policy"] ?? "";
+  expect(csp).toContain("default-src 'self'");
+  expect(csp).toContain("script-src 'self' 'unsafe-inline'");
+  expect(csp).toContain("object-src 'none'");
+  expect(csp).toContain("base-uri 'none'");
+  expect(csp).toContain("form-action 'self'");
+  expect(csp).toContain("frame-ancestors 'self'");
+  expect(csp).not.toContain("'unsafe-eval'");
 });

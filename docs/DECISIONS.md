@@ -1859,3 +1859,32 @@ Playfair остаётся на обложках и навигации, Literata 
 `.agents/skills/verso-design/SKILL.md` и подключена в `layout.tsx`. Скриншоты
 e2e остаются артефактом для ревью: проверяется overflow, а не пиксельный дифф.
 
+### 49. CSP без nonce: ограничить origin'ы, base, object, формы и фрейминг
+
+**Проблема.** Приложение отдавало `X-Frame-Options`, `nosniff`, `Referrer-Policy`
+и `Permissions-Policy`, но не `Content-Security-Policy`: внедрённый внешний
+скрипт, `<base href>` или `<object>` ничем не ограничивались, а отправка форм
+могла уйти на чужой origin.
+
+**Решение.** `next.config.ts` добавляет CSP на `/:path*`:
+`default-src 'self'`; `script-src`/`style-src` с `'unsafe-inline'`;
+`img-src 'self' data: blob: https:` (OG-превью показывает произвольные внешние
+картинки); `font-src 'self'`; `object-src 'none'`; `base-uri 'none'`;
+`form-action 'self'`; `frame-ancestors 'self'`. В development добавляются
+`'unsafe-eval'`, `ws:`/`wss:` и `http:` для картинок. Проверено
+`tests/e2e/guards.spec.ts` (живые заголовки) и
+`tests/unit/metadata-routes.test.ts` (правило конфигурации).
+
+**Почему.** Nonce-based строгий CSP требует динамического рендера **всех**
+страниц (Next вставляет nonce только при SSR): у нас статически собираются
+лендинг и страницы входа, а PPR с nonce несовместим. Отказ от nonce оставляет
+`'unsafe-inline'`, но CSP всё равно закрывает чужие origin'ы, подмену `<base>`,
+`object`/`embed`, эксфильтрацию форм и внешний фрейминг — без смены модели
+рендера и без потери статики.
+
+**Цена.** `script-src 'unsafe-inline'` не остановит inline-XSS: эту роль несут
+React-экранирование и барьеры вывода (§24, §27, §29). `img-src https:`
+намеренно широк из-за внешних OG-картинок. Строгий CSP остаётся открытой
+возможностью, если когда-нибудь будет принято решение отдать динамический
+рендер всех страниц.
+

@@ -110,5 +110,8 @@ describe("next.config headers", () => {
       key: "X-Content-Type-Options",
       value: "nosniff",
     });
+    expect(
+      headersFor("/:path*").find((header) => header.key === "Content-Security-Policy")?.value,
+    ).toContain("base-uri 'none'");
   });
 });

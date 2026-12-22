@@ -1,5 +1,25 @@
 import type { NextConfig } from "next";
 
+// CSP без nonce: nonce требует динамического рендера всех страниц (Next не
+// вставляет его в статически собранный HTML), поэтому inline-скрипты и стили
+// разрешены. Политика всё равно закрывает чужие origin'ы для скриптов,
+// <base>, object/embed, отправку форм и фрейминг извне.
+const isDev = process.env.NODE_ENV === "development";
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  // OG-превью показывает произвольные внешние картинки записи.
+  `img-src 'self' data: blob: https:${isDev ? " http:" : ""}`,
+  "font-src 'self'",
+  "media-src 'self' blob:",
+  `connect-src 'self'${isDev ? " ws: wss:" : ""}`,
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'self'",
+].join("; ");
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
@@ -10,6 +30,7 @@ const nextConfig: NextConfig = {
         // Базовые заголовки безопасности для всего приложения.
         source: "/:path*",
         headers: [
+          { key: "Content-Security-Policy", value: CSP },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
