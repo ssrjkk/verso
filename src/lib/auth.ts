@@ -1,8 +1,9 @@
 import { betterAuth } from "better-auth";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { prisma } from "./prisma";
-import { applySignupRolePolicy } from "./first-admin";
-import { assertSignupAllowed } from "./signup-policy";
+import { applySignupRolePolicy, assertSignupAllowed } from "./signup-policy";
+import { assertProductionAuthConfig } from "./production-config";
+import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./password-policy";
 
 // Fail fast: запуск в проде с дефолтным/демо/коротким секретом = скомпрометированные сессии.
 // NEXT_PHASE исключает фазу сборки (там секреты не нужны, только статический анализ роутов).
@@ -23,9 +24,19 @@ if (
   );
 }
 
+// Fail fast: в проде без публичных URL и с дефолтными http://localhost
+// auth-cookies и trustedOrigins указывают в никуда. No-op вне production,
+// на фазе сборки и под VERSO_TEST_HARNESS=1.
+assertProductionAuthConfig();
+
 export const auth = betterAuth({
   database: prismaAdapter(prisma, { provider: "sqlite" }),
-  emailAndPassword: { enabled: true },
+  // Границы длины пароля зафиксированы явно и совпадают с admin:create.
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: MIN_PASSWORD_LENGTH,
+    maxPasswordLength: MAX_PASSWORD_LENGTH,
+  },
   // В e2e (AUTH_RATELIMIT=off) отключаем троттлинг входов, иначе пачка
   // параллельных тестов упирается в 429 и падает flaky-таймаутами.
   rateLimit: { enabled: process.env.AUTH_RATELIMIT !== "off" },
@@ -45,14 +56,14 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        // Выключатель подписки: ALLOW_SIGNUP=false блокирует создание
-        // пользователей, пока в системе есть админ. Проверка в before — до
-        // записи, поэтому отклонённая попытка не оставляет строку в БД.
+        // Выключатель подписки: безопасный дефолт — закрыто. Открывает только
+        // явное ALLOW_SIGNUP=true/1. Проверка в before — до записи, поэтому
+        // отклонённая попытка не оставляет строку в БД.
         before: async () => {
-          await assertSignupAllowed(prisma);
+          assertSignupAllowed();
         },
-        // Bootstrap пустой инсталляции: первый зарегистрированный
-        // пользователь становится ADMIN. Дальнейшие signup — VIEWER.
+        // HTTP-регистрация всегда даёт VIEWER; авто-повышения до ADMIN нет.
+        // Bootstrap-админ создаётся серверно: `npm run admin:create`.
         after: async (user) => {
           try {
             await applySignupRolePolicy(prisma, user.id);

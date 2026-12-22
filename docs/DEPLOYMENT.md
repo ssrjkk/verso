@@ -40,9 +40,9 @@ SMB) для SQLite не подходят — WAL требует корректн
 | `NODE_ENV` | `production` |
 | `DATABASE_URL` | Абсолютный путь: `file:/var/lib/verso/verso.db` |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32`; ≥32 символов, без `change-me`/`test`/`demo` |
-| `BETTER_AUTH_URL` | Публичный URL, например `https://cms.example.com` |
-| `NEXT_PUBLIC_APP_URL` | Тот же публичный URL |
-| `TRUSTED_ORIGINS` | Доп. origin через запятую, если есть preview/alternate-домен |
+| `BETTER_AUTH_URL` | Публичный URL, например `https://cms.example.com`. В production обязателен, только https для не-loopback хостов и без пути/query/credentials (процесс падает fail-fast) |
+| `NEXT_PUBLIC_APP_URL` | Тот же публичный URL; проходит ту же проверку в production |
+| `TRUSTED_ORIGINS` | Доп. origin через запятую, если есть preview/alternate-домен; каждый проходит ту же проверку origin'а |
 | `TRUSTED_PROXY_HOPS` | Число reverse proxy перед приложением. Один прокси — `1` (по умолчанию); без прокси — `0` |
 | `CRON_SECRET` | `openssl rand -base64 32`; без него cron-маршруты (публикация и вебхуки) отдают **503** |
 
@@ -58,7 +58,7 @@ SMB) для SQLite не подходят — WAL требует корректн
 | `WEBHOOK_DRAIN_BATCH` | Сколько доставок разбирать за один drain. По умолчанию `50` |
 | `WEBHOOK_RETENTION_DAYS` | Сколько дней хранить терминальные доставки. По умолчанию `30`; `0` — бессрочно |
 | `AUTH_RATELIMIT=off` | **Только throwaway/e2e.** В production не ставить |
-| `ALLOW_SIGNUP=false` | Закрывает публичную регистрацию на боёвке. Регистрация открыта по умолчанию; bootstrap пустой БД работает и при `false` |
+| `ALLOW_SIGNUP` | Публичная регистрация. По умолчанию закрыта (403 на `sign-up` до вставки строки); `true`/`1` открывает, новый пользователь всегда `VIEWER`. Bootstrap-админ — `npm run admin:create` |
 | `VERSO_TEST_HARNESS=1` | **Только e2e.** В production не ставить |
 | `WEBHOOK_ALLOW_PRIVATE=1` | **Только e2e.** В production приложение падает fail-fast |
 | `SEED_ALLOW=1` | **Только одноразовый демо-стенд.** Не ставить на боевом |
@@ -72,6 +72,7 @@ SMB) для SQLite не подходят — WAL требует корректн
 npm ci
 npx prisma generate
 npx prisma migrate deploy   # создаёт БД и применяет все миграции
+npm run admin:create -- --email owner@example.com --name Owner --password '…'
 npm run build
 npm run start               # по умолчанию порт 3000
 ```
@@ -79,13 +80,18 @@ npm run start               # по умолчанию порт 3000
 Порядок важен: миграции применяются **до** старта приложения. `npm run build`
 сам по себе схему не обновляет.
 
-Первый зарегистрированный пользователь на пустой БД становится `ADMIN`
-(атомарно). Демо-сид на production требует `SEED_ALLOW=1` и создаёт известные
-пароли — используйте его только на одноразовом стенде.
+Первый администратор создаётся только серверно: `npm run admin:create`.
+Пароль можно передать через `--password`, `ADMIN_PASSWORD` (или `ADMIN_EMAIL`
+для email); требования — от 8 до 128 символов. Демо-сид на production требует
+`SEED_ALLOW=1` и создаёт известные пароли — используйте его только на
+одноразовом стенде.
 
-Как только админ появился, публичную регистрацию стоит закрыть: `ALLOW_SIGNUP=false`
-и перезапуск. До появления админа флаг ничего не блокирует — иначе bootstrap
-первого админа стал бы невозможен на заранее настроенном сервере.
+Публичная регистрация по умолчанию закрыта: без `ALLOW_SIGNUP` (или при любом
+значении, кроме `true`/`1`) `POST /api/auth/sign-up/email` получает 403 до
+вставки строки, поэтому занять пустую инсталляцию через HTTP нельзя. Если
+нужно разрешить самостоятельную регистрацию, задайте `ALLOW_SIGNUP=true` и
+перезапустите процесс: новый пользователь всё равно получит только `VIEWER`.
+Авто-повышения первого подписавшегося до `ADMIN` больше нет.
 
 ## 4. Обновление версии
 

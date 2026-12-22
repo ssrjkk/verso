@@ -99,9 +99,11 @@ dnd-kit, Zod, Vitest, Playwright and axe.
 ## Security
 
 - Server-side authorization guards and scoped API keys.
-- Public sign-up can be closed with `ALLOW_SIGNUP=false` (rejected before the
-  user row is written); bootstrapping the first admin on an empty database
-  stays possible with the flag off.
+- Public sign-up is off by default: only `ALLOW_SIGNUP=true` or `1` opens
+  `POST /api/auth/sign-up/email`; any other value rejects it with 403 before the
+  user row is written. HTTP sign-up always yields `VIEWER`; the first `ADMIN` is
+  created server-side with `npm run admin:create` (or the demo seed on a
+  throwaway instance).
 - DNS and IP checks for webhook destinations, including redirects.
 - Controlled upload paths, MIME checks and size limits.
 - Output-side URL barriers, four of them: `safeImageUrl` for OG images,

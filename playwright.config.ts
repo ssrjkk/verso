@@ -21,6 +21,8 @@ export default defineConfig({
     env: {
       DATABASE_URL: "file:./prisma/e2e.db",
       AUTH_RATELIMIT: "off",
+      // e2e-спеки проверяют регистрацию VIEWER через HTTP; в проде дефолт закрыт.
+      ALLOW_SIGNUP: "true",
       // Явный тестовый харнесс: отключает проверку стойкости секрета,
       // но не маскируется под настройку rate-limit.
       VERSO_TEST_HARNESS: "1",

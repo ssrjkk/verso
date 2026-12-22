@@ -28,6 +28,7 @@
   ],
   "overrides": {
     "effect": "3.22.1",
+    "mysql2": "3.25.0",
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.8"
     }
@@ -45,6 +46,8 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
+    "admin:create": "tsx scripts/admin-create.ts",
+    "preadmin:create": "prisma generate",
     "pretest": "prisma generate",
     "pretest:e2e": "prisma generate",
     "pretest:coverage": "prisma generate",

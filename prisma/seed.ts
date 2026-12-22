@@ -1,13 +1,13 @@
 import "dotenv/config";
 import { assertSeedAllowed, DEMO_ADMIN_EMAIL, DEMO_PASSWORD } from "../src/lib/demo-access";
-import { auth } from "../src/lib/auth";
 import { prisma } from "../src/lib/prisma";
+import { createCredentialUser, UserAlreadyExistsError } from "../src/lib/user-provisioning";
 
 // Демо-сид создаёт пользователей с общеизвестным паролем. На проде это
 // захват админки, поэтому запуск требует осознанного SEED_ALLOW=1.
 assertSeedAllowed();
 
-const USERS = [
+const USERS: Array<{ name: string; email: string; password: string; role: "ADMIN" | "MANAGER" | "VIEWER" }> = [
   { name: "Test Admin", email: DEMO_ADMIN_EMAIL, password: DEMO_PASSWORD, role: "ADMIN" },
   { name: "Editor", email: "editor@verso.dev", password: DEMO_PASSWORD, role: "MANAGER" },
   { name: "Viewer", email: "viewer@verso.dev", password: DEMO_PASSWORD, role: "VIEWER" },
@@ -28,17 +28,20 @@ const COLLECTIONS = [
 
 async function ensureUser(u: (typeof USERS)[number]) {
   try {
-    await auth.api.signUpEmail({
-      body: { name: u.name, email: u.email, password: u.password },
+    // Доверенное создание в обход HTTP-гейта ALLOW_SIGNUP: seed запускается
+    // только локально/на throwaway-стенде под SEED_ALLOW=1. Пароль хэшируется
+    // тем же scrypt, что и у Better Auth, поэтому вход работает как обычно.
+    await createCredentialUser(prisma, {
+      name: u.name,
+      email: u.email,
+      password: u.password,
+      role: u.role,
     });
     console.log(`created: ${u.email}`);
+  } catch (e) {
+    if (!(e instanceof UserAlreadyExistsError)) throw e;
     // Роль выставляем ТОЛЬКО при создании: повторный сид не должен
     // затирать вручную изменённые роли (иначе разжалование откатывается).
-    await prisma.user.update({
-      where: { email: u.email },
-      data: { name: u.name, role: u.role, emailVerified: true },
-    });
-  } catch {
     console.log(`exists (keep role): ${u.email}`);
     await prisma.user.update({
       where: { email: u.email },

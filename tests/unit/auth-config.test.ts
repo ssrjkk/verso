@@ -14,7 +14,7 @@ type AuthConfig = {
 const mocks = vi.hoisted(() => ({
   config: null as AuthConfig | null,
   applySignupRolePolicy: vi.fn(),
-  assertSignupAllowed: vi.fn(async () => undefined),
+  assertSignupAllowed: vi.fn(),
   prismaAdapter: vi.fn(() => ({ adapter: "prisma" })),
   prisma: { marker: "prisma" },
 }));
@@ -27,8 +27,10 @@ vi.mock("better-auth", () => ({
 }));
 vi.mock("better-auth/adapters/prisma", () => ({ prismaAdapter: mocks.prismaAdapter }));
 vi.mock("@/lib/prisma", () => ({ prisma: mocks.prisma }));
-vi.mock("@/lib/first-admin", () => ({ applySignupRolePolicy: mocks.applySignupRolePolicy }));
-vi.mock("@/lib/signup-policy", () => ({ assertSignupAllowed: mocks.assertSignupAllowed }));
+vi.mock("@/lib/signup-policy", () => ({
+  applySignupRolePolicy: mocks.applySignupRolePolicy,
+  assertSignupAllowed: mocks.assertSignupAllowed,
+}));
 
 const saved = {
   nodeEnv: process.env.NODE_ENV,
@@ -60,8 +62,8 @@ beforeEach(() => {
   restore("NEXT_PHASE", undefined);
   restore("AUTH_RATELIMIT", undefined);
   restore("VERSO_TEST_HARNESS", undefined);
-  restore("BETTER_AUTH_URL", undefined);
-  restore("NEXT_PUBLIC_APP_URL", undefined);
+  restore("BETTER_AUTH_URL", "https://auth.test");
+  restore("NEXT_PUBLIC_APP_URL", "https://app.test");
   restore("TRUSTED_ORIGINS", undefined);
 });
 
@@ -113,7 +115,11 @@ describe("auth: production-секрет", () => {
     expect(mod.auth).toEqual({ marker: "auth" });
     expect(mocks.prismaAdapter).toHaveBeenCalledWith(mocks.prisma, { provider: "sqlite" });
     expect(mocks.config).toMatchObject({
-      emailAndPassword: { enabled: true },
+      emailAndPassword: {
+        enabled: true,
+        minPasswordLength: 8,
+        maxPasswordLength: 128,
+      },
       rateLimit: { enabled: true },
       session: { expiresIn: 60 * 60 * 24 * 7 },
       user: {
@@ -164,7 +170,66 @@ describe("auth: production-секрет", () => {
   });
 });
 
-describe("auth: bootstrap первого администратора", () => {
+describe("auth: публичные URL в production", () => {
+  it("без BETTER_AUTH_URL или NEXT_PUBLIC_APP_URL падает до создания клиента", async () => {
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    delete process.env.BETTER_AUTH_URL;
+    await expect(importAuth()).rejects.toThrow("must be set in production");
+
+    restore("BETTER_AUTH_URL", "https://auth.test");
+    delete process.env.NEXT_PUBLIC_APP_URL;
+    await expect(importAuth()).rejects.toThrow("must be set in production");
+    expect(mocks.prismaAdapter).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["не URL", "not a url", "valid absolute URL"],
+    ["не http(s)", "ftp://cms.example.com", "must use http(s)"],
+    ["http на публичном хосте", "http://cms.example.com", "must use https in production"],
+    ["путь в URL", "https://cms.example.com/app", "without path, query or credentials"],
+    ["query в URL", "https://cms.example.com/?x=1", "without path, query or credentials"],
+    ["hash в URL", "https://cms.example.com/#top", "without path, query or credentials"],
+    ["credentials в URL", "https://user:pass@cms.example.com", "without path, query or credentials"],
+    ["только пароль в URL", "https://:pass@cms.example.com", "without path, query or credentials"],
+  ])("%s отклоняется", async (_label, value, message) => {
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    process.env.BETTER_AUTH_URL = value;
+    await expect(importAuth()).rejects.toThrow(message);
+  });
+
+  it("битый origin в TRUSTED_ORIGINS отклоняется", async () => {
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    process.env.TRUSTED_ORIGINS = "https://ok.example.com, http://evil.example.com";
+    await expect(importAuth()).rejects.toThrow("TRUSTED_ORIGINS must use https in production");
+  });
+
+  it("http на loopback и https на публичном хосте разрешены", async () => {
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    process.env.BETTER_AUTH_URL = "http://localhost:3000";
+    process.env.NEXT_PUBLIC_APP_URL = "http://127.0.0.1:3000";
+    process.env.TRUSTED_ORIGINS = "https://preview.example.com, http://[::1]:3000";
+    await expect(importAuth()).resolves.toBeDefined();
+  });
+
+  it("build-фаза, test-режим и VERSO_TEST_HARNESS не требуют URL", async () => {
+    process.env.BETTER_AUTH_SECRET = "s".repeat(40);
+    delete process.env.BETTER_AUTH_URL;
+    delete process.env.NEXT_PUBLIC_APP_URL;
+
+    setNodeEnv("test");
+    await expect(importAuth()).resolves.toBeDefined();
+
+    setNodeEnv("production");
+    process.env.NEXT_PHASE = "phase-production-build";
+    await expect(importAuth()).resolves.toBeDefined();
+
+    delete process.env.NEXT_PHASE;
+    process.env.VERSO_TEST_HARNESS = "1";
+    await expect(importAuth()).resolves.toBeDefined();
+  });
+});
+
+describe("auth: роль при регистрации", () => {
   beforeEach(() => {
     setNodeEnv("test");
   });
@@ -211,16 +276,19 @@ describe("auth: выключатель регистрации", () => {
     return before as () => Promise<void>;
   }
 
-  it("before вызывает проверку на prisma-клиенте инсталляции", async () => {
+  it("before вызывает гейт регистрации без обхода через БД", async () => {
     const before = await beforeHook();
-    await before();
-    expect(mocks.assertSignupAllowed).toHaveBeenCalledWith(mocks.prisma);
+    await expect(before()).resolves.toBeUndefined();
+    expect(mocks.assertSignupAllowed).toHaveBeenCalledTimes(1);
+    expect(mocks.assertSignupAllowed).toHaveBeenCalledWith();
   });
 
   it("отказ гейта срывает регистрацию, а не логируется как after-хук", async () => {
     const before = await beforeHook();
     const failure = new Error("Регистрация закрыта владельцем инсталляции");
-    mocks.assertSignupAllowed.mockRejectedValueOnce(failure);
+    mocks.assertSignupAllowed.mockImplementationOnce(() => {
+      throw failure;
+    });
     const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     await expect(before()).rejects.toBe(failure);
