@@ -594,7 +594,7 @@ describe("webhook router", () => {
   });
 
   // Единственная запись в webhookRouter, которая была editorProcedure:
-  // выключение эндпоинта затирает очередь доставок (webhook-outbox.ts:224-238
+  // выключение эндпоинта затирает очередь доставок (webhook-outbox.ts:231-244
   // отдаёт status:"FAILED"/"Endpoint disabled"), поэтому право — только ADMIN.
   it("toggle: MANAGER отклоняется до записи; remove: без secret", async () => {
     await expect(
