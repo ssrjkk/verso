@@ -63,11 +63,16 @@ const MAX_IMPORT_ROWS = 2000;
 // коротким, accounting (imported/conflicts) остаётся точным между пачками.
 const IMPORT_CHUNK = 200;
 
-function csvFieldValue(value: unknown): unknown {
+function csvFieldValue(field: CollectionField, value: unknown): string {
+  // Only a finite, already-typed numeric field can emit a raw number literal.
+  // A negative number must round-trip as a number rather than a protected text
+  // cell. All text (including stale values in a numeric schema) remains guarded.
+  if (field.type === "number" && typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
   if (value === undefined || value === null) return "";
   if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "object") return JSON.stringify(value);
-  return value;
+  return sanitizeCsvCell(typeof value === "object" ? JSON.stringify(value) : value);
 }
 
 function parseCsvCheckbox(raw: string): boolean | undefined {
@@ -237,7 +242,7 @@ export const collectionRouter = createTRPCRouter({
             updatedAt: e.updatedAt instanceof Date ? e.updatedAt.toISOString() : String(e.updatedAt),
           };
           for (const field of schema) {
-            row[field.key] = sanitizeCsvCell(csvFieldValue(values[field.key]));
+            row[field.key] = csvFieldValue(field, values[field.key]);
           }
           return row;
         }),

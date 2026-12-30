@@ -253,14 +253,56 @@ describe("collection exportCsv", () => {
         updatedAt: new Date("2026-01-02T03:04:05.000Z"),
         fieldsJson: '{"price":1200,"paid":true,"note":"=x"}',
       },
+      {
+        title: "Negative",
+        slug: "negative",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":-12.5,"paid":false,"note":"-12.5"}',
+      },
+      {
+        title: "Zero",
+        slug: "zero",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":0}',
+      },
+      {
+        title: "Legacy",
+        slug: "legacy",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":"-12.5"}',
+      },
     ]);
 
     const csv = await caller("VIEWER", db).collection.exportCsv({ collectionId: "c1" });
 
     expect(csv).toBe(
       "title,slug,status,updatedAt,price,paid,note\r\n" +
-        "Товар,tovar,DRAFT,2026-01-02T03:04:05.000Z,1200,true,'=x",
+        "Товар,tovar,DRAFT,2026-01-02T03:04:05.000Z,1200,true,'=x\r\n" +
+        "Negative,negative,PUBLISHED,2026-01-02T03:04:05.000Z,-12.5,false,'-12.5\r\n" +
+        "Zero,zero,PUBLISHED,2026-01-02T03:04:05.000Z,0,,\r\n" +
+        "Legacy,legacy,PUBLISHED,2026-01-02T03:04:05.000Z,'-12.5,,",
     );
+
+    // Reimport into an empty collection with the same schema: preserve the
+    // actual typed negative and zero values, never reinterpret protected text.
+    (db.entry.findMany as MockFn).mockResolvedValue([]);
+    const imported = await caller("MANAGER", db).collection.importCsv({ collectionId: "c2", csv });
+    expect(imported).toEqual({ imported: 3, skipped: 0, conflicts: 0, invalid: 1 });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        collectionId: "c2",
+        slug: "negative",
+        fieldsJson: JSON.stringify({ price: -12.5, paid: false, note: "'-12.5" }),
+      }),
+    });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ collectionId: "c2", slug: "zero", fieldsJson: '{"price":0}' }),
+    });
+    expect(db.revision.create).toHaveBeenCalledTimes(3);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(3);
   });
 });
 
