@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:http";
 import { createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-client";
+import * as webhook from "@/lib/webhook";
 import {
   drainWebhookDeliveries,
   enqueueWebhooks,
@@ -328,6 +329,39 @@ describe("webhook outbox", () => {
     expect(a.delivered + b.delivered).toBe(1);
     expect(hits).toHaveLength(1);
     expect((await prisma.webhookDelivery.findFirst())?.status).toBe("DELIVERED");
+  });
+
+  it("an expired worker cannot overwrite a subsequently delivered row", async () => {
+    const endpoint = await createEndpoint({ port: 12345 });
+    await enqueueWebhooks(prisma, "entry.published", { id: "lease-race" });
+    const now = new Date(Date.now() + 60_000);
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+    let finish!: (result: webhook.DeliveryResult) => void;
+    const firstResult = new Promise<webhook.DeliveryResult>((resolve) => { finish = resolve; });
+    const spy = vi.spyOn(webhook, "deliverWebhook")
+      .mockImplementationOnce(async () => { started(); return firstResult; })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    const first = drainWebhookDeliveries(prisma, { now, leaseMs: 10 });
+    try {
+      await firstStarted;
+      const second = await drainWebhookDeliveries(prisma, {
+        now: new Date(now.getTime() + 11), leaseMs: 10,
+      });
+      expect(second.delivered).toBe(1);
+      finish({ ok: false, status: 500 });
+      expect((await first).retried).toBe(0);
+      expect(await prisma.webhookDelivery.findFirst()).toMatchObject({
+        status: "DELIVERED", responseStatus: 200, error: null,
+      });
+      expect(await prisma.webhookEndpoint.findUnique({ where: { id: endpoint.id } })).toMatchObject({
+        lastStatus: "200",
+      });
+    } finally {
+      finish({ ok: false, status: 500 });
+      await first.catch(() => undefined);
+      spy.mockRestore();
+    }
   });
 
   it("просроченный lease DELIVERING подхватывается после падения процесса", async () => {

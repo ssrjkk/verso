@@ -174,7 +174,7 @@ export async function drainWebhookDeliveries(
   const baseBackoffMs =
     options.baseBackoffMs ??
     envNumber("WEBHOOK_BASE_BACKOFF_MS", DEFAULT_BASE_BACKOFF_MS);
-  const leaseMs = options.leaseMs ?? envNumber("WEBHOOK_LEASE_MS", WEBHOOK_LEASE_MS_DEFAULT);
+  const leaseMs = Math.max(1, options.leaseMs ?? envNumber("WEBHOOK_LEASE_MS", WEBHOOK_LEASE_MS_DEFAULT));
   const batchSize =
     options.batchSize ?? envNumber("WEBHOOK_DRAIN_BATCH", WEBHOOK_DRAIN_BATCH_DEFAULT);
 
@@ -196,6 +196,10 @@ export async function drainWebhookDeliveries(
   };
 
   for (const { id } of due) {
+    const leaseUntil = new Date(now.getTime() + leaseMs);
+    // The lease deadline identifies this claim. A newer worker can take over an
+    // expired lease; a late result from the old worker must never overwrite it.
+    const ownedLease = { id, status: "DELIVERING" as const, nextAttemptAt: leaseUntil };
     const claim = await prisma.webhookDelivery.updateMany({
       where: {
         id,
@@ -204,7 +208,7 @@ export async function drainWebhookDeliveries(
       },
       data: {
         status: "DELIVERING",
-        nextAttemptAt: new Date(now.getTime() + leaseMs),
+        nextAttemptAt: leaseUntil,
       },
     });
     if (claim.count !== 1) continue;
@@ -219,13 +223,14 @@ export async function drainWebhookDeliveries(
       },
     });
     // Endpoint удалён вместе с доставкой (onDelete: Cascade) — пропускаем.
-    if (!delivery) continue;
+    if (!delivery || delivery.status !== "DELIVERING" ||
+        delivery.nextAttemptAt.getTime() !== leaseUntil.getTime()) continue;
 
     // Выключенный после постановки endpoint не получает событие. Это
     // осознанный FAILED, а не бесконечный retry: оператор уже сказал «не надо».
     if (!delivery.endpoint.isActive) {
-      await prisma.webhookDelivery.update({
-        where: { id },
+      const completed = await prisma.webhookDelivery.updateMany({
+        where: ownedLease,
         data: {
           status: "FAILED",
           lastAttemptAt: now,
@@ -233,6 +238,7 @@ export async function drainWebhookDeliveries(
           error: "Endpoint disabled",
         },
       });
+      if (completed.count !== 1) continue;
       result.failed += 1;
       continue;
     }
@@ -259,8 +265,8 @@ export async function drainWebhookDeliveries(
       : (delivered.error ?? `HTTP ${delivered.status}`).slice(0, MAX_ERROR_LENGTH);
 
     if (delivered.ok) {
-      await prisma.webhookDelivery.update({
-        where: { id },
+      const completed = await prisma.webhookDelivery.updateMany({
+        where: ownedLease,
         data: {
           status: "DELIVERED",
           attempts,
@@ -271,10 +277,11 @@ export async function drainWebhookDeliveries(
           deliveredAt: now,
         },
       });
+      if (completed.count !== 1) continue;
       result.delivered += 1;
     } else if (attempts >= maxAttempts) {
-      await prisma.webhookDelivery.update({
-        where: { id },
+      const completed = await prisma.webhookDelivery.updateMany({
+        where: ownedLease,
         data: {
           status: "FAILED",
           attempts,
@@ -284,14 +291,15 @@ export async function drainWebhookDeliveries(
           error,
         },
       });
+      if (completed.count !== 1) continue;
       result.failed += 1;
     } else {
       const backoffMs = Math.min(
         baseBackoffMs * 2 ** (attempts - 1),
         MAX_BACKOFF_MS,
       );
-      await prisma.webhookDelivery.update({
-        where: { id },
+      const completed = await prisma.webhookDelivery.updateMany({
+        where: ownedLease,
         data: {
           status: "PENDING",
           attempts,
@@ -301,6 +309,7 @@ export async function drainWebhookDeliveries(
           error,
         },
       });
+      if (completed.count !== 1) continue;
       result.retried += 1;
     }
 
