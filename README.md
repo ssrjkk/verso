@@ -96,6 +96,10 @@ disappearing from the summary is a failure.
   configured secret, `401` with a wrong one, always `no-store`.
 - Webhook events are `entry.published`, `entry.updated` and `form.submitted`;
   each endpoint subscribes to a comma-separated subset.
+  For `form.submitted`, the HMAC-signed envelope carries a fresh `sentAt`
+  (Unix milliseconds) per delivery attempt; `data.ts` and `submissionId` remain
+  unchanged. Update consumers that check freshness to use signed `sentAt`
+  when present (legacy senders fall back to `data.ts`) before enabling the new sender.
 
 API keys belong in headers, never query strings. Cron routes require
 `Authorization: Bearer ${CRON_SECRET}`.

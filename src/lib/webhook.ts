@@ -36,27 +36,43 @@ function allowPrivate() {
   return process.env.WEBHOOK_ALLOW_PRIVATE === "1";
 }
 
+/**
+ * Compare network prefixes, not textual IP spellings. In particular WHATWG URL
+ * canonicalizes IPv4-mapped IPv6 literals to hexadecimal; BlockList checks the
+ * underlying IPv4 ranges against both their mapped and ordinary forms.
+ */
+const blockedWebhookAddresses = new net.BlockList();
+for (const [network, prefix] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.168.0.0", 16],
+  ["100.64.0.0", 10],
+  ["192.0.0.0", 24],
+  ["198.18.0.0", 15],
+  ["224.0.0.0", 3], // multicast and reserved
+] as const) {
+  blockedWebhookAddresses.addSubnet(network, prefix, "ipv4");
+}
+for (const [network, prefix] of [
+  ["::", 96], // unspecified, loopback, deprecated IPv4-compatible addresses
+  ["fc00::", 7], // unique-local
+  ["fe80::", 10], // link-local
+  ["fec0::", 10], // deprecated site-local
+  ["ff00::", 8], // multicast
+  ["64:ff9b::", 96], // NAT64
+  ["64:ff9b:1::", 48], // local-use NAT64
+] as const) {
+  blockedWebhookAddresses.addSubnet(network, prefix, "ipv6");
+}
+
 /** Приватные, loopback, link-local, multicast и зарезервированные диапазоны. */
 export function isPrivateIp(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const [a, b, c] = ip.split(".").map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    if (a === 192 && b === 0 && c === 0) return true;
-    if (a === 198 && (b === 18 || b === 19)) return true;
-    if (a >= 224) return true; // multicast + reserved + broadcast
-    return false;
-  }
-  const v6 = ip.toLowerCase();
-  if (v6 === "::1" || v6 === "::") return true;
-  if (v6.startsWith("fc") || v6.startsWith("fd")) return true; // fc00::/7
-  if (/^fe[89ab]/.test(v6)) return true; // fe80::/10
-  if (v6.startsWith("::ffff:")) return isPrivateIp(v6.slice("::ffff:".length));
-  if (v6.startsWith("64:ff9b:")) return true; // NAT64
-  return false;
+  if (net.isIPv4(ip)) return blockedWebhookAddresses.check(ip, "ipv4");
+  if (net.isIPv6(ip)) return blockedWebhookAddresses.check(ip, "ipv6");
+  return true;
 }
 
 /** Десятичный/шестнадцатеричный IPv4 (2130706433 → 127.0.0.1). */
@@ -156,11 +172,16 @@ export async function sendWebhook(
   // жизни процесса (утечка fd на каждом зависшем endpoint'е). Держатель, а не
   // переменная, — потому что присваивание идёт из вложенного колбэка.
   const active: { req: http.ClientRequest | null } = { req: null };
+  let deadlineError: Error | undefined;
 
   const walk = async (): Promise<number> => {
     let pageUrl = start.url;
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (deadlineError) throw deadlineError;
       const target = await resolve(pageUrl.hostname);
+      // DNS resolution is not cancellable here. Once the overall timer has
+      // expired, a late answer must never start a new webhook request.
+      if (deadlineError) throw deadlineError;
       const response = await new Promise<{ status: number; location?: string }>(
         (resolveResponse, rejectResponse) => {
           const onResponse = (res: http.IncomingMessage) => {
@@ -175,6 +196,9 @@ export async function sendWebhook(
             method: "POST",
             headers: { ...headers, "content-length": String(Buffer.byteLength(body)) },
             timeout: timeoutMs,
+            // The global agent may use an environment proxy or pool a socket;
+            // make this one request connect directly to the checked address.
+            agent: false as const,
             autoSelectFamily: false,
             lookup: (
               _hostname: string,
@@ -216,7 +240,7 @@ export async function sendWebhook(
       walk(),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
-          const deadlineError = new Error(`Вебхук не уложился в ${totalMs} мс`);
+          deadlineError = new Error(`Вебхук не уложился в ${totalMs} мс`);
           // Убиваем сокет с ошибкой: иначе запрос доживает до конца жизни
           // процесса, а отказ Promise.race остаётся ничем не подтверждённым.
           const req = active.req;
@@ -247,12 +271,6 @@ export async function deliverWebhook(
   payload: unknown,
   opts?: { attempts?: number; timeoutMs?: number; backoffMs?: number },
 ): Promise<DeliveryResult> {
-  const body = JSON.stringify({ event, data: payload });
-  const headers: Headers = {
-    "content-type": "application/json",
-    "x-verso-event": event,
-    "x-verso-sign": `sha256=${createHmac("sha256", endpoint.secret).update(body).digest("hex")}`,
-  };
   const attempts = opts?.attempts ?? DEFAULT_ATTEMPTS;
   const timeoutMs = opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const backoffMs = opts?.backoffMs ?? DEFAULT_BACKOFF_MS;
@@ -261,6 +279,19 @@ export async function deliverWebhook(
   let error: string | undefined;
   for (let attempt = 1; attempt <= attempts; attempt++) {
     try {
+      // data.ts (creation time) and submissionId stay unchanged across outbox
+      // retries. A signed, fresh sentAt lets receivers enforce their replay
+      // window even after the retry backoff has exceeded five minutes.
+      const body = JSON.stringify({
+        event,
+        data: payload,
+        ...(event === "form.submitted" ? { sentAt: Date.now() } : {}),
+      });
+      const headers: Headers = {
+        "content-type": "application/json",
+        "x-verso-event": event,
+        "x-verso-sign": `sha256=${createHmac("sha256", endpoint.secret).update(body).digest("hex")}`,
+      };
       status = await sendWebhook(endpoint.url, body, headers, { timeoutMs });
       error = undefined;
       if (status >= 200 && status < 300) break;

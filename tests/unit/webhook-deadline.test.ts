@@ -114,6 +114,29 @@ describe("sendWebhook: потолок на весь обмен", () => {
     await expect.poll(sockets, { timeout: 2000 }).toEqual([1, 1]);
   });
 
+  it("просроченный DNS-резолв не отправляет вебхук после таймаута", async () => {
+    let hits = 0;
+    const server = createServer((req, res) => {
+      hits += 1;
+      req.resume();
+      res.end("ok");
+    });
+    const port = await listen(server);
+    let finishDns!: (target: { address: string; family: 4 }) => void;
+    const dnsPending = new Promise<{ address: string; family: 4 }>((resolve) => {
+      finishDns = resolve;
+    });
+    const sending = sendWebhook(`http://127.0.0.1:${port}/late`, "{}", {}, {
+      timeoutMs: 5000,
+      totalMs: 50,
+      resolve: () => dnsPending,
+    });
+    await expect(sending).rejects.toThrow(/не уложился/);
+    finishDns({ address: "127.0.0.1", family: 4 });
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(hits).toBe(0);
+  });
+
   it("обычный ответ и цепочка редиректов работают под дефолтным потолком", async () => {
     const ok = createServer((req, res) => {
       req.resume();
