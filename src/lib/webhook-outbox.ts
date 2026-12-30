@@ -168,7 +168,11 @@ export async function drainWebhookDeliveries(
   prisma: PrismaClient,
   options: WebhookDrainOptions = {},
 ): Promise<WebhookDrainResult> {
-  const now = options.now ?? new Date();
+  // Keep an explicitly injected clock fixed for deterministic callers/tests.
+  // In production the batch may run for minutes, so claim and completion
+  // each use the actual current time rather than the initial scan time.
+  const clock = () => options.now ?? new Date();
+  const now = clock();
   const maxAttempts =
     options.maxAttempts ?? envNumber("WEBHOOK_MAX_ATTEMPTS", DEFAULT_MAX_ATTEMPTS);
   const baseBackoffMs =
@@ -196,7 +200,8 @@ export async function drainWebhookDeliveries(
   };
 
   for (const { id } of due) {
-    const leaseUntil = new Date(now.getTime() + leaseMs);
+    const claimNow = clock();
+    const leaseUntil = new Date(claimNow.getTime() + leaseMs);
     // The lease deadline identifies this claim. A newer worker can take over an
     // expired lease; a late result from the old worker must never overwrite it.
     const ownedLease = { id, status: "DELIVERING" as const, nextAttemptAt: leaseUntil };
@@ -204,7 +209,7 @@ export async function drainWebhookDeliveries(
       where: {
         id,
         status: { in: ["PENDING", "DELIVERING"] },
-        nextAttemptAt: { lte: now },
+        nextAttemptAt: { lte: claimNow },
       },
       data: {
         status: "DELIVERING",
@@ -229,12 +234,13 @@ export async function drainWebhookDeliveries(
     // Выключенный после постановки endpoint не получает событие. Это
     // осознанный FAILED, а не бесконечный retry: оператор уже сказал «не надо».
     if (!delivery.endpoint.isActive) {
+      const finishedAt = clock();
       const completed = await prisma.webhookDelivery.updateMany({
         where: ownedLease,
         data: {
           status: "FAILED",
-          lastAttemptAt: now,
-          nextAttemptAt: now,
+          lastAttemptAt: finishedAt,
+          nextAttemptAt: finishedAt,
           error: "Endpoint disabled",
         },
       });
@@ -259,6 +265,7 @@ export async function drainWebhookDeliveries(
       };
     }
 
+    const finishedAt = clock();
     const attempts = delivery.attempts + 1;
     const error = delivered.ok
       ? null
@@ -270,11 +277,11 @@ export async function drainWebhookDeliveries(
         data: {
           status: "DELIVERED",
           attempts,
-          lastAttemptAt: now,
-          nextAttemptAt: now,
+          lastAttemptAt: finishedAt,
+          nextAttemptAt: finishedAt,
           responseStatus: delivered.status || null,
           error: null,
-          deliveredAt: now,
+          deliveredAt: finishedAt,
         },
       });
       if (completed.count !== 1) continue;
@@ -285,8 +292,8 @@ export async function drainWebhookDeliveries(
         data: {
           status: "FAILED",
           attempts,
-          lastAttemptAt: now,
-          nextAttemptAt: now,
+          lastAttemptAt: finishedAt,
+          nextAttemptAt: finishedAt,
           responseStatus: delivered.status || null,
           error,
         },
@@ -303,8 +310,8 @@ export async function drainWebhookDeliveries(
         data: {
           status: "PENDING",
           attempts,
-          lastAttemptAt: now,
-          nextAttemptAt: new Date(now.getTime() + backoffMs),
+          lastAttemptAt: finishedAt,
+          nextAttemptAt: new Date(finishedAt.getTime() + backoffMs),
           responseStatus: delivered.status || null,
           error,
         },
@@ -318,7 +325,7 @@ export async function drainWebhookDeliveries(
     await prisma.webhookEndpoint
       .update({
         where: { id: delivery.endpoint.id },
-        data: { lastStatus: String(delivered.status), lastDeliveryAt: now },
+        data: { lastStatus: String(delivered.status), lastDeliveryAt: finishedAt },
       })
       .catch(() => undefined);
   }
