@@ -364,6 +364,31 @@ describe("webhook outbox", () => {
     }
   });
 
+  it.each([
+    { ok: true, status: 200 },
+    { ok: false, status: 500 },
+  ])("an endpoint removed mid-delivery is not resurrected (HTTP $status)", async (outcome) => {
+    const endpoint = await createEndpoint({ port: 12345 });
+    await enqueueWebhooks(prisma, "entry.published", { id: "deleted-endpoint" });
+    const spy = vi.spyOn(webhook, "deliverWebhook").mockImplementationOnce(async () => {
+      await prisma.webhookEndpoint.delete({ where: { id: endpoint.id } });
+      return outcome;
+    });
+    try {
+      const result = await drainWebhookDeliveries(prisma, {
+        now: new Date(Date.now() + 60_000), maxAttempts: 1,
+      });
+      // Deletion cascades to the delivery. A late completion must be ignored,
+      // not throw, recreate a row, or report a successful/failed delivery.
+      expect(result).toEqual({ claimed: 1, delivered: 0, retried: 0, failed: 0 });
+      expect(await prisma.webhookEndpoint.count()).toBe(0);
+      expect(await prisma.webhookDelivery.count()).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("просроченный lease DELIVERING подхватывается после падения процесса", async () => {
     const port = await echoServer([200]);
     const endpoint = await createEndpoint({ port });
