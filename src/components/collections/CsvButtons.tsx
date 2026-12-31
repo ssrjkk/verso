@@ -75,8 +75,9 @@ export function ImportButton({
   const [state, setState] = useState<string | null>(null);
   const importCsv = trpc.collection.importCsv.useMutation({
     onSuccess: (res) => {
+      const conflicts = "conflicts" in res && res.conflicts ? `, конфликтов: ${res.conflicts}` : "";
       const invalid = "invalid" in res && res.invalid ? `, не прошло проверку полей: ${res.invalid}` : "";
-      setState(`Импортировано: ${res.imported}, пропущено: ${res.skipped}${invalid}`);
+      setState(`Импортировано: ${res.imported}, пропущено: ${res.skipped}${conflicts}${invalid}`);
       utils.collection.list.invalidate();
       utils.collection.get.invalidate();
       utils.entry.list.invalidate();
