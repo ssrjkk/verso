@@ -417,6 +417,20 @@ describe("collection importCsv", () => {
     const out = await caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv });
 
     expect(out).toEqual({ imported: 1, skipped: 0, conflicts: 0, invalid: 2 });
+    // Missing required columns must behave like present, empty ones.
+    for (const missingPrice of [
+      "title,slug\nWidget,widget",
+      "Widget,widget",
+      "title,slug,unknown\nWidget,widget,12",
+      "title,slug,price\nWidget,widget,",
+    ]) {
+      await expect(
+        caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv: missingPrice }),
+      ).resolves.toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
     expect(db.entry.create).toHaveBeenCalledWith({
       data: {
         collectionId: "c1",

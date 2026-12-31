@@ -52,7 +52,6 @@ type ImportRow = {
 };
 
 const CSV_BASE_COLUMNS = ["title", "slug", "status", "updatedAt"] as const;
-const CSV_BASE_HEADERS = new Set(CSV_BASE_COLUMNS.map((column) => column.toLowerCase()));
 
 // Потолок строк на один импорт: 5 МБ CSV — это до ~50 000 строк, а каждая строка
 // стоит entry.create + revision + activityLog. Перебор ограничивается до чтения
@@ -268,12 +267,11 @@ export const collectionRouter = createTRPCRouter({
       const ti = hasHeader ? header.indexOf("title") : 0;
       const si = hasHeader ? header.indexOf("slug") : 1;
 
-      const collection = header.some((column) => !CSV_BASE_HEADERS.has(column))
-        ? await ctx.prisma.collection.findUnique({
-            where: { id: input.collectionId },
-            select: { schemaJson: true },
-          })
-        : null;
+      // Required fields belong to the destination, even when the CSV omits their columns.
+      const collection = await ctx.prisma.collection.findUnique({
+        where: { id: input.collectionId },
+        select: { schemaJson: true },
+      });
       const schema = parseCollectionSchema(collection?.schemaJson);
       // Колонки схемы ищем по ключу или человекочитаемому названию: экспорт
       // пишет ключи, а файл из Excel может содержать заголовки-лейблы.
@@ -285,7 +283,6 @@ export const collectionRouter = createTRPCRouter({
             return byLabel >= 0 ? [{ field, index: byLabel }] : [];
           })
         : [];
-      const hasCustomColumns = fieldColumns.length > 0;
 
       // authorId приходит от клиента: несуществующий автор — это 404,
       // а не P2003/500 на вставке. Указать другого автора может только ADMIN:
@@ -333,7 +330,7 @@ export const collectionRouter = createTRPCRouter({
         }
 
         let fieldsJson: string | undefined;
-        if (hasCustomColumns) {
+        if (schema.length > 0) {
           const values: Record<string, unknown> = {};
           let checkboxBroken = false;
           for (const { field, index } of fieldColumns) {
