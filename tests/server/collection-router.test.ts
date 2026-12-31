@@ -486,6 +486,27 @@ describe("collection importCsv", () => {
     expect(db.entry.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ title: 'Second "part"\nnext', slug: "two" }),
     });
+    // Spreadsheets can supply CR-only records; do not silently join them to
+    // the preceding row. Preserve CRs inside quoted field values.
+    const api = caller("MANAGER", db).collection;
+    for (const separators of [
+      ["\r", "\r"],
+      ["\n", "\r"],
+      ["\r\n", "\n"],
+      ["\r\n", "\r\n"],
+      ["\n", "\n"],
+    ]) {
+      const [afterHeader, betweenRows] = separators;
+      const data = 'title,slug' + afterHeader + 'First,one' + betweenRows + '"Second\rline\r\nend",two';
+      const before = db.entry.create.mock.calls.length;
+      expect(await api.importCsv({ collectionId: "c1", csv: data })).toEqual({ imported: 2, skipped: 0, conflicts: 0 });
+      const writes = db.entry.create.mock.calls.slice(before).map(([call]) => call.data);
+      expect(writes).toEqual([
+        expect.objectContaining({ title: "First", slug: "one" }),
+        expect.objectContaining({ title: "Second\rline\r\nend", slug: "two" }),
+      ]);
+    }
+
   });
 
   it("пустой CSV ничего не пишет", async () => {
