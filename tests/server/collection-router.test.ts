@@ -307,6 +307,82 @@ describe("collection exportCsv", () => {
 });
 
 describe("collection importCsv", () => {
+  it("round-trips schema keys that differ from system metadata only by case", async () => {
+    const stamp = new Date("2025-09-17T12:00:00.000Z");
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([{ key: "updatedat", label: "Editorial value", type: "number", required: true }]),
+    });
+    (db.entry.findMany as MockFn).mockResolvedValueOnce([{
+      title: "Item", slug: "item", status: "DRAFT", updatedAt: stamp, fieldsJson: '{"updatedat":4}',
+    }]);
+    const api = caller("MANAGER", db).collection;
+    const csv = await api.exportCsv({ collectionId: "source" });
+    expect(csv).toContain("updatedAt,updatedat\r\n");
+    for (const input of [
+      csv,
+      "title,updatedat,updatedAt\nItem,4," + stamp.toISOString(),
+      "title,updatedAt,Editorial value\nItem," + stamp.toISOString() + ",4",
+    ]) {
+      expect(await api.importCsv({ collectionId: "dest", csv: input })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: '{"updatedat":4}' }) });
+    }
+    for (const input of ["title,updatedAt\nItem,5", "title,UPDATEDAT\nItem,5"]) {
+      expect(await api.importCsv({ collectionId: "dest", csv: input })).toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not borrow system columns or other schema keys for missing fields", async () => {
+    const api = caller("MANAGER", db).collection;
+    for (const label of ["Title", "Slug", "Status", "UpdatedAt", "price"]) {
+      (db.collection.findUnique as MockFn).mockResolvedValue({
+        schemaJson: JSON.stringify([
+          { key: "caption", label, type: "text", required: true },
+          { key: "price", label: "Amount", type: "number" },
+        ]),
+      });
+      const columns = "TITLE,slug,status,updatedAt,PRICE";
+      const data = "Item,item,DRAFT,2026-01-01,12";
+      expect(await api.importCsv({ collectionId: "dest", csv: columns + "\n" + data }))
+        .toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+      expect(await api.importCsv({ collectionId: "dest", csv: columns + ",caption\n" + data + ",Editorial" }))
+        .toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: '{"caption":"Editorial","price":12}' }) });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(5);
+  });
+
+  it("rejects ambiguous supplied columns before writes while exact keys disambiguate shared labels", async () => {
+    const api = caller("MANAGER", db).collection;
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "left", label: "Description", type: "text" },
+        { key: "right", label: "Description", type: "text" },
+      ]),
+    });
+    for (const csv of [
+      "title,Description\nItem,Which field?",
+      "title,left,LEFT\nItem,one,two",
+      "title,Title\nFirst,Second",
+      "title,slug,SLUG\nItem,first,second",
+      "title,left,Description,description\nItem,one,two,three",
+    ]) {
+      await expect(api.importCsv({ collectionId: "dest", csv })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(db.entry.create).not.toHaveBeenCalled();
+    expect(db.revision.create).not.toHaveBeenCalled();
+    expect(db.activityLog.create).not.toHaveBeenCalled();
+    for (const csv of [
+      "title,left,Description\nItem,one,two",
+      "title,Description,right\nItem,one,two",
+      "title,left,right\nItem,one,two",
+    ]) {
+      expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      const calls = db.entry.create.mock.calls;
+      expect(JSON.parse(String(calls[calls.length - 1][0].data.fieldsJson))).toEqual({ left: "one", right: "two" });
+    }
+  });
+
   it.each([
     "\n", "\r\n", "\uFEFF  \r\n", ",,\n", '"", ""\n',
   ])("recognizes the first nonblank header after %j without importing column names", async (prefix) => {
