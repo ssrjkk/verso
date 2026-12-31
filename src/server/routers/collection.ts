@@ -261,9 +261,12 @@ export const collectionRouter = createTRPCRouter({
         throw new TRPCError({ code: "BAD_REQUEST", message: "CSV: не закрыты кавычки в поле.", cause: error });
       }
       if (!rows.length) return { imported: 0, skipped: 0 };
-      const header = rows[0].map((h) => h.trim().toLowerCase());
+      // Leading empty logical records must not turn the header into entry data.
+      const headerIndex = rows.findIndex(row => row.some(cell => cell.trim() !== ""));
+      const header = (rows[headerIndex] ?? []).map((h) => h.trim().toLowerCase());
       const hasHeader = header.includes("title") || header.includes("slug");
-      const body = hasHeader ? rows.slice(1) : rows;
+      // Drop only the header; blank records still count towards skipped rows.
+      const body = hasHeader ? rows.filter((_, index) => index !== headerIndex) : rows;
       if (body.length > MAX_IMPORT_ROWS) {
         throw new TRPCError({
           code: "BAD_REQUEST",

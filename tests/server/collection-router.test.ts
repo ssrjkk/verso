@@ -307,6 +307,29 @@ describe("collection exportCsv", () => {
 });
 
 describe("collection importCsv", () => {
+  it.each([
+    "\n", "\r\n", "\uFEFF  \r\n", ",,\n", '"", ""\n',
+  ])("recognizes the first nonblank header after %j without importing column names", async (prefix) => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: prefix + "title,slug\nFresh title,fresh",
+    });
+    expect(out).toEqual({ imported: 1, skipped: 1, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ title: "Fresh title", slug: "fresh" }),
+    });
+  });
+
+  it("preserves skipped rows including headerless input and blanks within a body", async () => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: "\nFresh title,fresh\n,\nSecond title,second",
+    });
+    expect(out).toEqual({ imported: 2, skipped: 2, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects a truncated quoted field before importing even earlier complete rows", async () => {
     await expect(caller("MANAGER", db).collection.importCsv({
       collectionId: "c1",
