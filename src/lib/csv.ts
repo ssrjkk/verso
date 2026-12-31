@@ -30,11 +30,18 @@ export function parseCsv(text: string): string[][] {
     } else {
       if (c === '"') inQuotes = true;
       else if (c === ",") { row.push(field); field = ""; }
-      else if (c === "\n") { row.push(field); rows.push(row); row = []; field = ""; }
-      else if (c === "\r") { /* skip, handled by \n */ }
+      else if (c === "\n" || c === "\r") {
+        row.push(field);
+        rows.push(row);
+        row = [];
+        field = "";
+        // CRLF, LF and legacy CR are record endings only outside quotes.
+        if (c === "\r" && text[i + 1] === "\n") i++;
+      }
       else field += c;
     }
   }
+  if (inQuotes) throw new SyntaxError("Unterminated quoted CSV field");
   row.push(field);
   if (row.length > 1 || row[0] !== "") rows.push(row);
   return rows;

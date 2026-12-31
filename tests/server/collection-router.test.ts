@@ -253,18 +253,262 @@ describe("collection exportCsv", () => {
         updatedAt: new Date("2026-01-02T03:04:05.000Z"),
         fieldsJson: '{"price":1200,"paid":true,"note":"=x"}',
       },
+      {
+        title: "Negative",
+        slug: "negative",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":-12.5,"paid":false,"note":"-12.5"}',
+      },
+      {
+        title: "Zero",
+        slug: "zero",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":0}',
+      },
+      {
+        title: "Legacy",
+        slug: "legacy",
+        status: "PUBLISHED",
+        updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+        fieldsJson: '{"price":"-12.5"}',
+      },
     ]);
 
     const csv = await caller("VIEWER", db).collection.exportCsv({ collectionId: "c1" });
 
     expect(csv).toBe(
       "title,slug,status,updatedAt,price,paid,note\r\n" +
-        "Товар,tovar,DRAFT,2026-01-02T03:04:05.000Z,1200,true,'=x",
+        "Товар,tovar,DRAFT,2026-01-02T03:04:05.000Z,1200,true,'=x\r\n" +
+        "Negative,negative,PUBLISHED,2026-01-02T03:04:05.000Z,-12.5,false,'-12.5\r\n" +
+        "Zero,zero,PUBLISHED,2026-01-02T03:04:05.000Z,0,,\r\n" +
+        "Legacy,legacy,PUBLISHED,2026-01-02T03:04:05.000Z,'-12.5,,",
     );
+
+    // Reimport into an empty collection with the same schema: preserve the
+    // actual typed negative and zero values, never reinterpret protected text.
+    (db.entry.findMany as MockFn).mockResolvedValue([]);
+    const imported = await caller("MANAGER", db).collection.importCsv({ collectionId: "c2", csv });
+    expect(imported).toEqual({ imported: 3, skipped: 0, conflicts: 0, invalid: 1 });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        collectionId: "c2",
+        slug: "negative",
+        fieldsJson: JSON.stringify({ price: -12.5, paid: false, note: "'-12.5" }),
+      }),
+    });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ collectionId: "c2", slug: "zero", fieldsJson: '{"price":0}' }),
+    });
+    expect(db.revision.create).toHaveBeenCalledTimes(3);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(3);
   });
 });
 
 describe("collection importCsv", () => {
+
+  it("round-trips meaningful whitespace in custom text and textarea values", async () => {
+    const values = {
+      caption: "  Fixed width  ",
+      example: '  first "quoted" line\r\n    second line\n',
+      ordinary: "First line\nSecond line",
+      price: -12.5,
+      paid: false,
+      choice: "Draft",
+    };
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "caption", label: "Caption", type: "text", required: true },
+        { key: "example", label: "Example", type: "textarea", required: true },
+        { key: "ordinary", label: "Ordinary", type: "textarea" },
+        { key: "price", label: "Price", type: "number" },
+        { key: "paid", label: "Paid", type: "checkbox" },
+        { key: "choice", label: "Choice", type: "select", options: ["Draft", "Final"] },
+      ]),
+    });
+    (db.entry.findMany as MockFn).mockResolvedValueOnce([{
+      title: "Item", slug: "item", status: "DRAFT", updatedAt: new Date("2026-01-02T03:04:05Z"),
+      fieldsJson: JSON.stringify(values),
+    }]);
+    const api = caller("MANAGER", db).collection;
+    const csv = await api.exportCsv({ collectionId: "source" });
+    expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: JSON.stringify(values) }) });
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats whitespace-only text as absent and retains typed CSV normalization", async () => {
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "caption", label: "Caption", type: "text", required: true },
+        { key: "example", label: "Example", type: "textarea", required: true },
+        { key: "optional", label: "Optional", type: "textarea" },
+        { key: "price", label: "Price", type: "number", required: true },
+        { key: "paid", label: "Paid", type: "checkbox", required: true },
+        { key: "choice", label: "Choice", type: "select", options: ["Draft", "Final"] },
+      ]),
+    });
+    const api = caller("MANAGER", db).collection;
+    const csv = [
+      "title,caption,example,optional,price,paid,choice",
+      'Valid, Caption ,"Example\nline"," \n ", -12.5 , yes , Draft ',
+      "No caption,   ,Example,, -12.5 ,yes,Draft",
+      'No example,Caption," \n ",, -12.5 ,yes,Draft',
+    ].join("\r\n");
+    expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0, invalid: 2 });
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({
+      fieldsJson: JSON.stringify({ caption: " Caption ", example: "Example\nline", price: -12.5, paid: true, choice: "Draft" }),
+    }) });
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("round-trips schema keys that differ from system metadata only by case", async () => {
+    const stamp = new Date("2025-09-17T12:00:00.000Z");
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([{ key: "updatedat", label: "Editorial value", type: "number", required: true }]),
+    });
+    (db.entry.findMany as MockFn).mockResolvedValueOnce([{
+      title: "Item", slug: "item", status: "DRAFT", updatedAt: stamp, fieldsJson: '{"updatedat":4}',
+    }]);
+    const api = caller("MANAGER", db).collection;
+    const csv = await api.exportCsv({ collectionId: "source" });
+    expect(csv).toContain("updatedAt,updatedat\r\n");
+    for (const input of [
+      csv,
+      "title,updatedat,updatedAt\nItem,4," + stamp.toISOString(),
+      "title,updatedAt,Editorial value\nItem," + stamp.toISOString() + ",4",
+    ]) {
+      expect(await api.importCsv({ collectionId: "dest", csv: input })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: '{"updatedat":4}' }) });
+    }
+    for (const input of ["title,updatedAt\nItem,5", "title,UPDATEDAT\nItem,5"]) {
+      expect(await api.importCsv({ collectionId: "dest", csv: input })).toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not borrow system columns or other schema keys for missing fields", async () => {
+    const api = caller("MANAGER", db).collection;
+    for (const label of ["Title", "Slug", "Status", "UpdatedAt", "price"]) {
+      (db.collection.findUnique as MockFn).mockResolvedValue({
+        schemaJson: JSON.stringify([
+          { key: "caption", label, type: "text", required: true },
+          { key: "price", label: "Amount", type: "number" },
+        ]),
+      });
+      const columns = "TITLE,slug,status,updatedAt,PRICE";
+      const data = "Item,item,DRAFT,2026-01-01,12";
+      expect(await api.importCsv({ collectionId: "dest", csv: columns + "\n" + data }))
+        .toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+      expect(await api.importCsv({ collectionId: "dest", csv: columns + ",caption\n" + data + ",Editorial" }))
+        .toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: '{"caption":"Editorial","price":12}' }) });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(5);
+  });
+
+  it("rejects ambiguous supplied columns before writes while exact keys disambiguate shared labels", async () => {
+    const api = caller("MANAGER", db).collection;
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "left", label: "Description", type: "text" },
+        { key: "right", label: "Description", type: "text" },
+      ]),
+    });
+    for (const csv of [
+      "title,Description\nItem,Which field?",
+      "title,left,LEFT\nItem,one,two",
+      "title,Title\nFirst,Second",
+      "title,slug,SLUG\nItem,first,second",
+      "title,left,Description,description\nItem,one,two,three",
+    ]) {
+      await expect(api.importCsv({ collectionId: "dest", csv })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(db.entry.create).not.toHaveBeenCalled();
+    expect(db.revision.create).not.toHaveBeenCalled();
+    expect(db.activityLog.create).not.toHaveBeenCalled();
+    for (const csv of [
+      "title,left,Description\nItem,one,two",
+      "title,Description,right\nItem,one,two",
+      "title,left,right\nItem,one,two",
+    ]) {
+      expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+      const calls = db.entry.create.mock.calls;
+      expect(JSON.parse(String(calls[calls.length - 1][0].data.fieldsJson))).toEqual({ left: "one", right: "two" });
+    }
+  });
+
+  it.each([
+    "\n", "\r\n", "\uFEFF  \r\n", ",,\n", '"", ""\n',
+  ])("recognizes the first nonblank header after %j without importing column names", async (prefix) => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: prefix + "title,slug\nFresh title,fresh",
+    });
+    expect(out).toEqual({ imported: 1, skipped: 1, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ title: "Fresh title", slug: "fresh" }),
+    });
+  });
+
+  it("preserves skipped rows including headerless input and blanks within a body", async () => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: "\nFresh title,fresh\n,\nSecond title,second",
+    });
+    expect(out).toEqual({ imported: 2, skipped: 2, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects a truncated quoted field before importing even earlier complete rows", async () => {
+    await expect(caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: 'title,slug\nFirst,one\n"Second,two\nThird,three',
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.entry.findMany).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.entry.create).not.toHaveBeenCalled();
+    expect(db.revision.create).not.toHaveBeenCalled();
+    expect(db.activityLog.create).not.toHaveBeenCalled();
+  });
+
+  it("imports a complete multiline quoted title and doubled quote", async () => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: 'title,slug\r\nFirst,one\r\n"Second ""part""\nnext",two',
+    });
+    expect(out).toMatchObject({ imported: 2, skipped: 0 });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ title: 'Second "part"\nnext', slug: "two" }),
+    });
+    // Spreadsheets can supply CR-only records; do not silently join them to
+    // the preceding row. Preserve CRs inside quoted field values.
+    const api = caller("MANAGER", db).collection;
+    for (const separators of [
+      ["\r", "\r"],
+      ["\n", "\r"],
+      ["\r\n", "\n"],
+      ["\r\n", "\r\n"],
+      ["\n", "\n"],
+    ]) {
+      const [afterHeader, betweenRows] = separators;
+      const data = 'title,slug' + afterHeader + 'First,one' + betweenRows + '"Second\rline\r\nend",two';
+      const before = db.entry.create.mock.calls.length;
+      expect(await api.importCsv({ collectionId: "c1", csv: data })).toEqual({ imported: 2, skipped: 0, conflicts: 0 });
+      const writes = db.entry.create.mock.calls.slice(before).map(([call]) => call.data);
+      expect(writes).toEqual([
+        expect.objectContaining({ title: "First", slug: "one" }),
+        expect.objectContaining({ title: "Second\rline\r\nend", slug: "two" }),
+      ]);
+    }
+
+  });
+
   it("пустой CSV ничего не пишет", async () => {
     await expect(
       caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv: "" }),
@@ -375,6 +619,20 @@ describe("collection importCsv", () => {
     const out = await caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv });
 
     expect(out).toEqual({ imported: 1, skipped: 0, conflicts: 0, invalid: 2 });
+    // Missing required columns must behave like present, empty ones.
+    for (const missingPrice of [
+      "title,slug\nWidget,widget",
+      "Widget,widget",
+      "title,slug,unknown\nWidget,widget,12",
+      "title,slug,price\nWidget,widget,",
+    ]) {
+      await expect(
+        caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv: missingPrice }),
+      ).resolves.toEqual({ imported: 0, skipped: 0, conflicts: 0, invalid: 1 });
+    }
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
     expect(db.entry.create).toHaveBeenCalledWith({
       data: {
         collectionId: "c1",

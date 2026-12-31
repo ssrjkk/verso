@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   deliverWebhook,
@@ -74,11 +75,16 @@ describe("isPrivateIp", () => {
     "fd12::1",
     "fe80::1",
     "::ffff:127.0.0.1",
+    "::ffff:7f00:1",
+    "0:0:0:0:0:ffff:7f00:1",
+    "0:0:0:0:0:0:0:1",
+    "ff02::1",
+    "fec0::1",
   ])("считает приватным %s", (ip) => {
     expect(isPrivateIp(ip)).toBe(true);
   });
 
-  it.each(["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"])("считает публичным %s", (ip) => {
+  it.each(["8.8.8.8", "1.1.1.1", "2001:4860:4860::8888", "::ffff:808:808"])("считает публичным %s", (ip) => {
     expect(isPrivateIp(ip)).toBe(false);
   });
 });
@@ -120,6 +126,8 @@ describe("SSRF-защита резолва", () => {
   it("IPv6-литерал в скобках блокируется как приватный, а не через DNS", async () => {
     await expect(resolveTarget("[::1]")).rejects.toThrow(/Заблокирован приватный адрес/);
     await expect(resolveTarget("[::ffff:127.0.0.1]")).rejects.toThrow(/Заблокирован приватный адрес/);
+    const canonical = new URL("http://[::ffff:127.0.0.1]/").hostname;
+    await expect(resolveTarget(canonical)).rejects.toThrow(/Заблокирован приватный адрес/);
   });
 
   it("числовой IPv4 нормализуется и публичный адрес пропускается", async () => {
@@ -212,6 +220,45 @@ describe("доставка", () => {
     );
     expect(result).toEqual({ ok: true, status: 200 });
     expect(hits).toBe(3);
+  });
+
+  it("form.submitted подписывает свежую метку каждой попытки, не меняя заявку", async () => {
+    process.env.WEBHOOK_ALLOW_PRIVATE = "1";
+    const data = { submissionId: "sub-old", ts: Date.now() - 3_600_000, fields: {} };
+    let now = Date.now();
+    const firstSentAt = now;
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    const hits: Array<{ body: string; sign: string }> = [];
+    try {
+      const { port } = await listen((req, res) => {
+        let body = "";
+        req.setEncoding("utf8");
+        req.on("data", (chunk: string) => { body += chunk; });
+        req.on("end", () => {
+          hits.push({ body, sign: String(req.headers["x-verso-sign"]) });
+          now += 360_000;
+          res.statusCode = hits.length === 1 ? 503 : 200;
+          res.end("ok");
+        });
+      });
+      const result = await deliverWebhook(
+        { url: `http://127.0.0.1:${port}/retry`, secret: "s" },
+        "form.submitted",
+        data,
+        { attempts: 2, backoffMs: 1 },
+      );
+      expect(result.ok).toBe(true);
+      expect(hits).toHaveLength(2);
+      expect(hits.map((hit) => JSON.parse(hit.body))).toEqual([
+        { event: "form.submitted", data, sentAt: firstSentAt },
+        { event: "form.submitted", data, sentAt: firstSentAt + 360_000 },
+      ]);
+      for (const hit of hits) {
+        expect(hit.sign).toBe(`sha256=${createHmac("sha256", "s").update(hit.body).digest("hex")}`);
+      }
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("testWebhook не падает, если lastStatus не записался", async () => {

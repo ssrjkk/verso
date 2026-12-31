@@ -137,7 +137,10 @@ test("custom fields: template, dynamic form, edit and public page", async ({ pag
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Детали" })).toBeVisible();
     await expect(page.getByText("Санкт-Петербург, Севкабель Порт")).toBeVisible();
-    await expect(page.getByText("31 декабря 2026")).toBeVisible();
+    const startDate = page.getByRole("region", { name: "Детали", exact: true })
+      .locator("dt", { hasText: /^Начало$/ })
+      .locator("+ dd");
+    await expect(startDate.filter({ hasText: "31 декабря 2026" })).toBeVisible();
   } finally {
     if (entryId) await trpc(page, "entry.remove", { id: entryId });
     if (collectionId) await trpc(page, "collection.remove", { id: collectionId });

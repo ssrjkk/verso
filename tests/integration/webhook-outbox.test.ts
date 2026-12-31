@@ -7,6 +7,7 @@ import { createServer, type Server } from "node:http";
 import { createHmac } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import { createPrismaClient } from "@/lib/prisma-client";
+import * as webhook from "@/lib/webhook";
 import {
   drainWebhookDeliveries,
   enqueueWebhooks,
@@ -330,6 +331,64 @@ describe("webhook outbox", () => {
     expect((await prisma.webhookDelivery.findFirst())?.status).toBe("DELIVERED");
   });
 
+  it("an expired worker cannot overwrite a subsequently delivered row", async () => {
+    const endpoint = await createEndpoint({ port: 12345 });
+    await enqueueWebhooks(prisma, "entry.published", { id: "lease-race" });
+    const now = new Date(Date.now() + 60_000);
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => { started = resolve; });
+    let finish!: (result: webhook.DeliveryResult) => void;
+    const firstResult = new Promise<webhook.DeliveryResult>((resolve) => { finish = resolve; });
+    const spy = vi.spyOn(webhook, "deliverWebhook")
+      .mockImplementationOnce(async () => { started(); return firstResult; })
+      .mockResolvedValueOnce({ ok: true, status: 200 });
+    const first = drainWebhookDeliveries(prisma, { now, leaseMs: 10 });
+    try {
+      await firstStarted;
+      const second = await drainWebhookDeliveries(prisma, {
+        now: new Date(now.getTime() + 11), leaseMs: 10,
+      });
+      expect(second.delivered).toBe(1);
+      finish({ ok: false, status: 500 });
+      expect((await first).retried).toBe(0);
+      expect(await prisma.webhookDelivery.findFirst()).toMatchObject({
+        status: "DELIVERED", responseStatus: 200, error: null,
+      });
+      expect(await prisma.webhookEndpoint.findUnique({ where: { id: endpoint.id } })).toMatchObject({
+        lastStatus: "200",
+      });
+    } finally {
+      finish({ ok: false, status: 500 });
+      await first.catch(() => undefined);
+      spy.mockRestore();
+    }
+  });
+
+  it.each([
+    { ok: true, status: 200 },
+    { ok: false, status: 500 },
+  ])("an endpoint removed mid-delivery is not resurrected (HTTP $status)", async (outcome) => {
+    const endpoint = await createEndpoint({ port: 12345 });
+    await enqueueWebhooks(prisma, "entry.published", { id: "deleted-endpoint" });
+    const spy = vi.spyOn(webhook, "deliverWebhook").mockImplementationOnce(async () => {
+      await prisma.webhookEndpoint.delete({ where: { id: endpoint.id } });
+      return outcome;
+    });
+    try {
+      const result = await drainWebhookDeliveries(prisma, {
+        now: new Date(Date.now() + 60_000), maxAttempts: 1,
+      });
+      // Deletion cascades to the delivery. A late completion must be ignored,
+      // not throw, recreate a row, or report a successful/failed delivery.
+      expect(result).toEqual({ claimed: 1, delivered: 0, retried: 0, failed: 0 });
+      expect(await prisma.webhookEndpoint.count()).toBe(0);
+      expect(await prisma.webhookDelivery.count()).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("просроченный lease DELIVERING подхватывается после падения процесса", async () => {
     const port = await echoServer([200]);
     const endpoint = await createEndpoint({ port });
@@ -476,7 +535,7 @@ describe("webhook outbox", () => {
     expect(new Set(ids).size).toBe(100);
     // Бюджет времени здесь задан явно, потому что 400 доставок (100 заявок × 4
     // попытки, а drain идёт последовательно по строкам — for..of в
-    // drainWebhookDeliveries, webhook-outbox.ts:195)
+    // drainWebhookDeliveries, webhook-outbox.ts:198)
     // измерены так: 1.3 с в одиночном прогоне, 3.9 с в полном `npm test` и 6.7 с
     // в том же прогоне внутри Г1 (`.gate1.log`) — то есть дефолтные 5000 мс
     // пересекаются из-за нагрузки остальных файлов, а не из-за регрессии в коде:

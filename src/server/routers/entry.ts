@@ -345,10 +345,10 @@ export const entryRouter = createTRPCRouter({
       if (!rev || rev.entryId !== input.entryId) throw new TRPCError({ code: "NOT_FOUND", message: "Ревизия не найдена" });
       const snap = parseEntrySnapshot(rev.snapshotJson);
       const snapEntry = snap.entry;
-      return ctx.prisma.$transaction(async (tx) => {
+      const restoredEntry = await ctx.prisma.$transaction(async (tx) => {
         const current = await tx.entry.findUnique({
           where: { id: input.entryId },
-          select: { collectionId: true, slug: true },
+          select: { collectionId: true, slug: true, status: true },
         });
         if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Запись не найдена" });
 
@@ -447,8 +447,19 @@ export const entryRouter = createTRPCRouter({
         await tx.activityLog.create({
           data: { entryId: input.entryId, userId: ctx.user.id, action: "RESTORED_REVISION", comment: `Откат к версии ${rev.version}` },
         });
+        // Restoring a revision is a content mutation just like entry.update.
+        // Persist its actual (normalized) state in the same transaction.
+        await enqueueWebhooks(
+          tx,
+          restored.status === "PUBLISHED" && current.status !== "PUBLISHED"
+            ? "entry.published"
+            : "entry.updated",
+          restored,
+        );
         return entry;
       });
+      kickWebhookDrain(ctx.prisma);
+      return restoredEntry;
     }),
 
   publish: editorProcedure.input(z.object({ id: z.string() })).mutation(async ({ ctx, input }) => {

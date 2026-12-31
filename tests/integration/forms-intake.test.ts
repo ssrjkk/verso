@@ -293,9 +293,12 @@ describe("intake → outbox на реальной БД", () => {
     const payload = JSON.parse(hits[0].body) as {
       event: string;
       data: Record<string, unknown>;
+      sentAt: number;
     };
-    // Конверт прежний: {event, data}. ts и submissionId — внутри data.
-    expect(Object.keys(payload).sort()).toEqual(["data", "event"]);
+    // В подписанном конверте sentAt относится к попытке доставки;
+    // исходные ts и submissionId остаются внутри неизменного data.
+    expect(Object.keys(payload).sort()).toEqual(["data", "event", "sentAt"]);
+    expect(typeof payload.sentAt).toBe("number");
     expect(payload.event).toBe("form.submitted");
     expect(payload.data.submissionId).toBe(submission!.id);
     expect(payload.data.formSlug).toBe(form.slug);

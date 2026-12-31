@@ -526,6 +526,39 @@ describe("entry.moveStage", () => {
 });
 
 describe("entry.restoreRevision", () => {
+  it.each([
+    ["DRAFT", "PUBLISHED", "entry.published"],
+    ["PUBLISHED", "PUBLISHED", "entry.updated"],
+    ["PUBLISHED", "DRAFT", "entry.updated"],
+  ])("enqueues the restored state for %s → %s in the transaction", async (before, after, event) => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r1", entryId: "e1", version: 1,
+      snapshotJson: JSON.stringify({ entry: { title: "Restored", status: after }, blocks: [] }),
+    });
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "old", status: before });
+    await caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" });
+
+    expect(hooks.enqueueWebhooks).toHaveBeenCalledTimes(1);
+    expect(hooks.enqueueWebhooks).toHaveBeenCalledWith(
+      expect.objectContaining({ entry: db.entry }),
+      event,
+      expect.objectContaining({ id: "e1", title: "Restored", status: after }),
+    );
+    expect(hooks.kickWebhookDrain).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not kick delivery if restore outbox persistence fails", async () => {
+    (db.revision.findUnique as MockFn).mockResolvedValue({
+      id: "r1", entryId: "e1", version: 1,
+      snapshotJson: JSON.stringify({ entry: { title: "Restored" }, blocks: [] }),
+    });
+    (db.entry.findUnique as MockFn).mockResolvedValue({ collectionId: "c1", slug: "old", status: "DRAFT" });
+    hooks.enqueueWebhooks.mockRejectedValueOnce(new Error("outbox write failed"));
+    await expect(caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" }))
+      .rejects.toThrow("outbox write failed");
+    expect(hooks.kickWebhookDrain).not.toHaveBeenCalled();
+  });
+
   it("ревизия не найдена или принадлежит другой записи -> NOT_FOUND", async () => {
     await expect(
       caller("MANAGER", db).entry.restoreRevision({ entryId: "e1", revisionId: "r1" }),

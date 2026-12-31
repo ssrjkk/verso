@@ -52,7 +52,6 @@ type ImportRow = {
 };
 
 const CSV_BASE_COLUMNS = ["title", "slug", "status", "updatedAt"] as const;
-const CSV_BASE_HEADERS = new Set(CSV_BASE_COLUMNS.map((column) => column.toLowerCase()));
 
 // Потолок строк на один импорт: 5 МБ CSV — это до ~50 000 строк, а каждая строка
 // стоит entry.create + revision + activityLog. Перебор ограничивается до чтения
@@ -63,11 +62,52 @@ const MAX_IMPORT_ROWS = 2000;
 // коротким, accounting (imported/conflicts) остаётся точным между пачками.
 const IMPORT_CHUNK = 200;
 
-function csvFieldValue(value: unknown): unknown {
+// A CSV column has one owner. Export uses the case-sensitive metadata name
+// updatedAt; an existing schema may also legally define the exact key updatedat.
+function csvFieldColumns(schema: CollectionField[], rawHeader: string[]) {
+  const system = new Set(CSV_BASE_COLUMNS.map(column => column.toLowerCase()));
+  const keys = new Set(schema.map(field => field.key));
+  const columns = new Map<string, number>();
+  const ambiguous = () => new TRPCError({ code: "BAD_REQUEST", message: "CSV: неоднозначные заголовки столбцов." });
+
+  rawHeader.forEach((raw, index) => {
+    const name = raw.toLowerCase();
+    if (system.has(name) && !(keys.has(name) && raw === name)) {
+      if (name === "title" || name === "slug") {
+        if (columns.has(name)) throw ambiguous();
+        columns.set(name, index);
+      }
+      return;
+    }
+    columns.set(name, columns.has(name) ? -1 : index);
+  });
+
+  const claimedAliases = new Set<string>();
+  return schema.flatMap(field => {
+    let index = columns.get(field.key);
+    if (index === undefined) {
+      const label = field.label.trim().toLowerCase();
+      if (system.has(label) || keys.has(label)) return [];
+      index = columns.get(label);
+      if (index === undefined) return [];
+      if (claimedAliases.has(label)) throw ambiguous();
+      claimedAliases.add(label);
+    }
+    if (index < 0) throw ambiguous();
+    return [{ field, index }];
+  });
+}
+
+function csvFieldValue(field: CollectionField, value: unknown): string {
+  // Only a finite, already-typed numeric field can emit a raw number literal.
+  // A negative number must round-trip as a number rather than a protected text
+  // cell. All text (including stale values in a numeric schema) remains guarded.
+  if (field.type === "number" && typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
   if (value === undefined || value === null) return "";
   if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "object") return JSON.stringify(value);
-  return value;
+  return sanitizeCsvCell(typeof value === "object" ? JSON.stringify(value) : value);
 }
 
 function parseCsvCheckbox(raw: string): boolean | undefined {
@@ -237,7 +277,7 @@ export const collectionRouter = createTRPCRouter({
             updatedAt: e.updatedAt instanceof Date ? e.updatedAt.toISOString() : String(e.updatedAt),
           };
           for (const field of schema) {
-            row[field.key] = sanitizeCsvCell(csvFieldValue(values[field.key]));
+            row[field.key] = csvFieldValue(field, values[field.key]);
           }
           return row;
         }),
@@ -249,11 +289,21 @@ export const collectionRouter = createTRPCRouter({
   importCsv: editorProcedure
     .input(z.object({ collectionId: z.string(), csv: z.string().max(5_000_000), authorId: z.string().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const rows = parseCsv(input.csv);
+      let rows: string[][];
+      try {
+        rows = parseCsv(input.csv);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new TRPCError({ code: "BAD_REQUEST", message: "CSV: не закрыты кавычки в поле.", cause: error });
+      }
       if (!rows.length) return { imported: 0, skipped: 0 };
-      const header = rows[0].map((h) => h.trim().toLowerCase());
+      // Leading empty logical records must not turn the header into entry data.
+      const headerIndex = rows.findIndex(row => row.some(cell => cell.trim() !== ""));
+      const rawHeader = (rows[headerIndex] ?? []).map(h => h.trim());
+      const header = rawHeader.map(h => h.toLowerCase());
       const hasHeader = header.includes("title") || header.includes("slug");
-      const body = hasHeader ? rows.slice(1) : rows;
+      // Drop only the header; blank records still count towards skipped rows.
+      const body = hasHeader ? rows.filter((_, index) => index !== headerIndex) : rows;
       if (body.length > MAX_IMPORT_ROWS) {
         throw new TRPCError({
           code: "BAD_REQUEST",
@@ -263,24 +313,15 @@ export const collectionRouter = createTRPCRouter({
       const ti = hasHeader ? header.indexOf("title") : 0;
       const si = hasHeader ? header.indexOf("slug") : 1;
 
-      const collection = header.some((column) => !CSV_BASE_HEADERS.has(column))
-        ? await ctx.prisma.collection.findUnique({
-            where: { id: input.collectionId },
-            select: { schemaJson: true },
-          })
-        : null;
+      // Required fields belong to the destination, even when the CSV omits their columns.
+      const collection = await ctx.prisma.collection.findUnique({
+        where: { id: input.collectionId },
+        select: { schemaJson: true },
+      });
       const schema = parseCollectionSchema(collection?.schemaJson);
       // Колонки схемы ищем по ключу или человекочитаемому названию: экспорт
       // пишет ключи, а файл из Excel может содержать заголовки-лейблы.
-      const fieldColumns = hasHeader
-        ? schema.flatMap((field) => {
-            const label = field.label.trim().toLowerCase();
-            const index = header.indexOf(field.key);
-            const byLabel = index >= 0 ? index : header.indexOf(label);
-            return byLabel >= 0 ? [{ field, index: byLabel }] : [];
-          })
-        : [];
-      const hasCustomColumns = fieldColumns.length > 0;
+      const fieldColumns = hasHeader ? csvFieldColumns(schema, rawHeader) : [];
 
       // authorId приходит от клиента: несуществующий автор — это 404,
       // а не P2003/500 на вставке. Указать другого автора может только ADMIN:
@@ -328,11 +369,12 @@ export const collectionRouter = createTRPCRouter({
         }
 
         let fieldsJson: string | undefined;
-        if (hasCustomColumns) {
+        if (schema.length > 0) {
           const values: Record<string, unknown> = {};
           let checkboxBroken = false;
           for (const { field, index } of fieldColumns) {
-            const raw = (row[index] ?? "").trim();
+            const cell = row[index] ?? "";
+            const raw = cell.trim();
             if (raw === "") continue;
             if (field.type === "checkbox") {
               const parsed = parseCsvCheckbox(raw);
@@ -342,7 +384,8 @@ export const collectionRouter = createTRPCRouter({
               }
               values[field.key] = parsed;
             } else {
-              values[field.key] = raw;
+              // Text fields preserve meaningful whitespace just like the editor.
+              values[field.key] = field.type === "text" || field.type === "textarea" ? cell : raw;
             }
           }
           const checked = checkboxBroken

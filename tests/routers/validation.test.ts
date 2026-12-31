@@ -275,6 +275,7 @@ describe("input validation contracts", () => {
       activityLog: { create: vi.fn(async () => ({})) },
     };
     const prisma = {
+      collection: { findUnique: vi.fn(async () => ({ schemaJson: "[]" })) },
       entry,
       $transaction: vi.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
     };
