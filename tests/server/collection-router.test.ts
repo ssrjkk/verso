@@ -307,6 +307,29 @@ describe("collection exportCsv", () => {
 });
 
 describe("collection importCsv", () => {
+  it("rejects a truncated quoted field before importing even earlier complete rows", async () => {
+    await expect(caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: 'title,slug\nFirst,one\n"Second,two\nThird,three',
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(db.entry.findMany).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+    expect(db.entry.create).not.toHaveBeenCalled();
+    expect(db.revision.create).not.toHaveBeenCalled();
+    expect(db.activityLog.create).not.toHaveBeenCalled();
+  });
+
+  it("imports a complete multiline quoted title and doubled quote", async () => {
+    const out = await caller("MANAGER", db).collection.importCsv({
+      collectionId: "c1",
+      csv: 'title,slug\r\nFirst,one\r\n"Second ""part""\nnext",two',
+    });
+    expect(out).toMatchObject({ imported: 2, skipped: 0 });
+    expect(db.entry.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ title: 'Second "part"\nnext', slug: "two" }),
+    });
+  });
+
   it("пустой CSV ничего не пишет", async () => {
     await expect(
       caller("MANAGER", db).collection.importCsv({ collectionId: "c1", csv: "" }),

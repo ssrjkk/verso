@@ -253,7 +253,13 @@ export const collectionRouter = createTRPCRouter({
   importCsv: editorProcedure
     .input(z.object({ collectionId: z.string(), csv: z.string().max(5_000_000), authorId: z.string().optional() }))
     .mutation(async ({ ctx, input }) => {
-      const rows = parseCsv(input.csv);
+      let rows: string[][];
+      try {
+        rows = parseCsv(input.csv);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        throw new TRPCError({ code: "BAD_REQUEST", message: "CSV: не закрыты кавычки в поле.", cause: error });
+      }
       if (!rows.length) return { imported: 0, skipped: 0 };
       const header = rows[0].map((h) => h.trim().toLowerCase());
       const hasHeader = header.includes("title") || header.includes("slug");

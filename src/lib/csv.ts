@@ -35,6 +35,7 @@ export function parseCsv(text: string): string[][] {
       else field += c;
     }
   }
+  if (inQuotes) throw new SyntaxError("Unterminated quoted CSV field");
   row.push(field);
   if (row.length > 1 || row[0] !== "") rows.push(row);
   return rows;
