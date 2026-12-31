@@ -307,6 +307,65 @@ describe("collection exportCsv", () => {
 });
 
 describe("collection importCsv", () => {
+
+  it("round-trips meaningful whitespace in custom text and textarea values", async () => {
+    const values = {
+      caption: "  Fixed width  ",
+      example: '  first "quoted" line\r\n    second line\n',
+      ordinary: "First line\nSecond line",
+      price: -12.5,
+      paid: false,
+      choice: "Draft",
+    };
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "caption", label: "Caption", type: "text", required: true },
+        { key: "example", label: "Example", type: "textarea", required: true },
+        { key: "ordinary", label: "Ordinary", type: "textarea" },
+        { key: "price", label: "Price", type: "number" },
+        { key: "paid", label: "Paid", type: "checkbox" },
+        { key: "choice", label: "Choice", type: "select", options: ["Draft", "Final"] },
+      ]),
+    });
+    (db.entry.findMany as MockFn).mockResolvedValueOnce([{
+      title: "Item", slug: "item", status: "DRAFT", updatedAt: new Date("2026-01-02T03:04:05Z"),
+      fieldsJson: JSON.stringify(values),
+    }]);
+    const api = caller("MANAGER", db).collection;
+    const csv = await api.exportCsv({ collectionId: "source" });
+    expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0 });
+    expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({ fieldsJson: JSON.stringify(values) }) });
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats whitespace-only text as absent and retains typed CSV normalization", async () => {
+    (db.collection.findUnique as MockFn).mockResolvedValue({
+      schemaJson: JSON.stringify([
+        { key: "caption", label: "Caption", type: "text", required: true },
+        { key: "example", label: "Example", type: "textarea", required: true },
+        { key: "optional", label: "Optional", type: "textarea" },
+        { key: "price", label: "Price", type: "number", required: true },
+        { key: "paid", label: "Paid", type: "checkbox", required: true },
+        { key: "choice", label: "Choice", type: "select", options: ["Draft", "Final"] },
+      ]),
+    });
+    const api = caller("MANAGER", db).collection;
+    const csv = [
+      "title,caption,example,optional,price,paid,choice",
+      'Valid, Caption ,"Example\nline"," \n ", -12.5 , yes , Draft ',
+      "No caption,   ,Example,, -12.5 ,yes,Draft",
+      'No example,Caption," \n ",, -12.5 ,yes,Draft',
+    ].join("\r\n");
+    expect(await api.importCsv({ collectionId: "dest", csv })).toEqual({ imported: 1, skipped: 0, conflicts: 0, invalid: 2 });
+    expect(db.entry.create).toHaveBeenCalledTimes(1);
+    expect(db.entry.create).toHaveBeenLastCalledWith({ data: expect.objectContaining({
+      fieldsJson: JSON.stringify({ caption: " Caption ", example: "Example\nline", price: -12.5, paid: true, choice: "Draft" }),
+    }) });
+    expect(db.revision.create).toHaveBeenCalledTimes(1);
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+  });
+
   it("round-trips schema keys that differ from system metadata only by case", async () => {
     const stamp = new Date("2025-09-17T12:00:00.000Z");
     (db.collection.findUnique as MockFn).mockResolvedValue({

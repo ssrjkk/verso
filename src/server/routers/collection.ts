@@ -373,7 +373,8 @@ export const collectionRouter = createTRPCRouter({
           const values: Record<string, unknown> = {};
           let checkboxBroken = false;
           for (const { field, index } of fieldColumns) {
-            const raw = (row[index] ?? "").trim();
+            const cell = row[index] ?? "";
+            const raw = cell.trim();
             if (raw === "") continue;
             if (field.type === "checkbox") {
               const parsed = parseCsvCheckbox(raw);
@@ -383,7 +384,8 @@ export const collectionRouter = createTRPCRouter({
               }
               values[field.key] = parsed;
             } else {
-              values[field.key] = raw;
+              // Text fields preserve meaningful whitespace just like the editor.
+              values[field.key] = field.type === "text" || field.type === "textarea" ? cell : raw;
             }
           }
           const checked = checkboxBroken
