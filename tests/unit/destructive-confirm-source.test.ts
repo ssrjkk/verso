@@ -146,7 +146,21 @@ describe("гейт: деструктивные мутации запускают
     expect(source).toContain("setPendingRestore({");
     // Диалог: разрушающий, с номером версии и с блокировкой на время запроса.
     expect(source).toContain("Откатить к версии v${pendingRestore.version}");
-    expect(source).toContain("pending={restoreRevision.isPending}");
+    // The restore confirmation is now blocked during *any* builder write.
+    // Require the real prop on the restore dialog and the entire OR expression;
+    // a comment, an unrelated alias, or dropping restorePending cannot pass.
+    const restoreDialog = source.match(/<ConfirmDialog\b[\s\S]*?onConfirm=\{\(\) =>\s*restoreRevision\.mutate\(/);
+    expect(restoreDialog?.[0]).toContain("pending={writeBusy}");
+    const pending = source.match(/\bconst\s+writeBusy\s*=\s*([^;]+);/);
+    expect(pending).not.toBeNull();
+    expect(pending![1].split("||").map((part) => part.trim()).sort()).toEqual([
+      "publishEntry.isPending",
+      "restoreRevision.isPending",
+      "saveBlocks.isPending",
+      "updateEntry.isPending",
+    ]);
+    const modal = fs.readFileSync(path.join(SRC, "components", "modal.tsx"), "utf8");
+    expect(modal).toMatch(/onClick=\{onConfirm\}\s+disabled=\{pending\}/);
     expect(source).toContain("destructive");
     // Несохранившиеся правки не теряются молча: и флаг в шапке, и подпись в
     // диалоге, и предупреждение браузера при закрытии вкладки.
