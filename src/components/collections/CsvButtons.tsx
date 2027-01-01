@@ -89,10 +89,18 @@ export function ImportButton({
   const onFile = async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    const text = await f.text();
+    const input = e.currentTarget;
+    let text: string;
+    try {
+      text = await f.text();
+    } catch (error) {
+      input.value = "";
+      setState(`Ошибка чтения CSV: ${errorReason(error, "Не удалось прочитать файл")}`);
+      return;
+    }
     setState("Загрузка…");
     importCsv.mutate({ collectionId, csv: text });
-    e.target.value = "";
+    input.value = "";
   };
 
   return (
