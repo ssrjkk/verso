@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 const mocks = vi.hoisted(() => {
   const state: { data: { user?: { id?: string; role?: string } } | null } = { data: null };
@@ -206,7 +207,7 @@ describe("медиатека: загрузка", () => {
   }
 
   it("файл уходит на /api/upload с папкой и alt, после успеха сетка инвалидируется", async () => {
-    const fn = mockFetch(() => Response.json({ ok: true }));
+    const fn = mockFetch(() => Response.json({ asset: { id: "test-asset" } }, { status: 201 }));
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Alt-текст для загрузки"), { target: { value: "новая картинка" } });
     fireEvent.change(screen.getByLabelText("Папка загрузки"), { target: { value: "og" } });
@@ -226,7 +227,7 @@ describe("медиатека: загрузка", () => {
   });
 
   it("несколько файлов грузятся по очереди", async () => {
-    const fn = mockFetch(() => Response.json({ ok: true }));
+    const fn = mockFetch(() => Response.json({ asset: { id: "test-asset" } }, { status: 201 }));
     render(<MediaPage />);
     fireEvent.change(screen.getByLabelText("Загрузить файлы"), {
       target: {
@@ -253,6 +254,110 @@ describe("медиатека: загрузка", () => {
     expect(utilsMock("media.list.invalidate")).not.toHaveBeenCalled();
   });
 
+
+  it("reports partial success, uploads later files, and retries only the rejected file", async () => {
+    const attempts: string[] = [];
+    let rejectB = true;
+    const fn = mockFetch((_url, init) => {
+      const file = ((init as RequestInit).body as FormData).get("file") as File;
+      attempts.push(file.name);
+      return file.name === "b.pdf" && rejectB
+        ? Response.json({ error: "Rejected by server" }, { status: 413 })
+        : Response.json({ asset: { id: "test-asset" } }, { status: 201 });
+    });
+    render(<MediaPage />);
+    const user = userEvent.setup();
+    const input = screen.getByLabelText("Загрузить файлы") as HTMLInputElement;
+    const a = new File(["a"], "a.png", { type: "image/png" });
+    const b = new File(["b"], "b.pdf", { type: "application/pdf" });
+    const c = new File(["c"], "c.png", { type: "image/png" });
+    await user.upload(input, [a, b, c]);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Загружено: 2 из 3");
+    expect(alert.textContent).toContain("b.pdf");
+    expect(alert.textContent).toContain("Rejected by server");
+    expect(attempts).toEqual(["a.png", "b.pdf", "c.png"]);
+    expect(utilsMock("media.list.invalidate")).toHaveBeenCalledTimes(1);
+    expect(utilsMock("media.stats.invalidate")).toHaveBeenCalledTimes(1);
+    expect(input.value).toBe("");
+    rejectB = false;
+    await user.upload(input, [b]);
+    await waitFor(() => expect(fn).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(attempts).toEqual(["a.png", "b.pdf", "c.png", "b.pdf"]);
+  });
+
+  it.each(["network rejection", "gateway failure", "invalid success response", "missing asset confirmation", "empty asset id", "unexpected success status"])(
+    "distinguishes %s from an HTTP rejection, refreshes after an uncertain result and never auto-retries",
+    async (uncertainResult) => {
+      const attempts: string[] = [];
+      mockFetch((_url, init) => {
+        const name = (((init as RequestInit).body as FormData).get("file") as File).name;
+        attempts.push(name);
+        if (name !== "lost.png") return Response.json({ error: "Refused" }, { status: 400 });
+        if (uncertainResult === "gateway failure") return Response.json({ error: "Bad gateway" }, { status: 502 });
+        if (uncertainResult === "invalid success response") return new Response("Not JSON", { status: 201 });
+        if (uncertainResult === "missing asset confirmation") return Response.json({ error: "Proxy misroute" }, { status: 201 });
+        if (uncertainResult === "empty asset id") return Response.json({ asset: { id: "" } }, { status: 201 });
+        if (uncertainResult === "unexpected success status") return Response.json({ asset: { id: "test-asset" } }, { status: 200 });
+        return Promise.reject(new Error("Lost response"));
+      });
+      render(<MediaPage />);
+      const input = screen.getByLabelText("Загрузить файлы") as HTMLInputElement;
+      await userEvent.upload(input, [
+        new File(["a"], "lost.png", { type: "image/png" }),
+        new File(["b"], "rejected.png", { type: "image/png" }),
+      ]);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Загружено: 0 из 2");
+      expect(alert.textContent).toContain("Не подтверждено");
+      expect(alert.textContent).toContain("lost.png");
+      expect(alert.textContent).toContain("Проверьте медиатеку");
+      expect(alert.textContent).toContain("rejected.png");
+      expect(alert.textContent).toContain("Refused");
+      expect(attempts).toEqual(["lost.png", "rejected.png"]);
+      expect(utilsMock("media.list.invalidate")).toHaveBeenCalledTimes(1);
+      expect(utilsMock("media.stats.invalidate")).toHaveBeenCalledTimes(1);
+      expect(input.value).toBe("");
+    },
+  );
+
+  it("all rejected batches or empty selections do not invalidate or hide errors", async () => {
+    const fn = mockFetch(() => Response.json({ error: "Refused" }, { status: 400 }));
+    render(<MediaPage />);
+    const input = screen.getByLabelText("Загрузить файлы") as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [] } });
+    expect(fn).not.toHaveBeenCalled();
+    const user = userEvent.setup();
+    const a = new File(["a"], "a.png", { type: "image/png" });
+    const b = new File(["b"], "b.pdf", { type: "application/pdf" });
+    await user.upload(input, [a, b]);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Загружено: 0 из 2");
+    expect(alert.textContent).toContain("a.png");
+    expect(alert.textContent).toContain("b.pdf");
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(input.value).toBe("");
+    expect(utilsMock("media.list.invalidate")).not.toHaveBeenCalled();
+    expect(utilsMock("media.stats.invalidate")).not.toHaveBeenCalled();
+    await user.upload(input, [a, b]);
+    await waitFor(() => expect(fn).toHaveBeenCalledTimes(4));
+  });
+
+  it("failed refresh does not misreport a successful upload as a failed upload", async () => {
+    const fn = mockFetch(() => Response.json({ asset: { id: "test-asset" } }, { status: 201 }));
+    utilsMock("media.list.invalidate").mockRejectedValue(new Error("Refresh failed"));
+    render(<MediaPage />);
+    const input = screen.getByLabelText("Загрузить файлы") as HTMLInputElement;
+    await userEvent.upload(input, new File(["a"], "a.png", { type: "image/png" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Загружено: 1 из 1");
+    expect(alert.textContent).toContain("Не удалось обновить медиатеку");
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(utilsMock("media.stats.invalidate")).toHaveBeenCalled();
+    expect(input.value).toBe("");
+  });
+
   it("на время загрузки состояние видно", async () => {
     let release: (r: Response) => void = () => {};
     mockFetch(() => new Promise<Response>((res) => (release = res)));
@@ -261,7 +366,7 @@ describe("медиатека: загрузка", () => {
       target: { files: [new File(["x"], "a.png", { type: "image/png" })] },
     });
     await waitFor(() => expect(screen.getByText("Загрузка…")).toBeTruthy());
-    release(Response.json({ ok: true }));
+    release(Response.json({ asset: { id: "test-asset" } }, { status: 201 }));
     await waitFor(() => expect(screen.getByText(/max 10MB/)).toBeTruthy());
   });
 });
