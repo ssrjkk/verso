@@ -265,6 +265,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
   const [ogImage, setOgImage] = useState("");
   const [canonicalUrl, setCanonicalUrl] = useState("");
   const [noIndex, setNoIndex] = useState(false);
+  const [originalSchedule, setOriginalSchedule] = useState<string | Date | null>(null);
   const [scheduledFor, setScheduledFor] = useState("");
   const [status, setStatus] = useState("DRAFT");
   const [seoHydrated, setSeoHydrated] = useState(false);
@@ -327,6 +328,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     setNoIndex(Boolean(e.noIndex));
     // Храним локальное значение: datetime-local должен показывать время
     // пользователя, а не UTC-срез (иначе расписание «уезжает» на offset).
+    setOriginalSchedule(e.scheduledFor);
     setScheduledFor(toDateTimeLocalValue(e.scheduledFor));
     setStatus(e.status ?? "DRAFT");
     setSeoHydrated(true);
@@ -462,7 +464,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
       canonicalUrl: canonicalUrl.trim() || null,
       noIndex,
       // Пустая строка → null: расписание можно снять, а не только заменить.
-      scheduledFor: dateTimeLocalToIso(scheduledFor),
+      scheduledFor: dateTimeLocalToIso(scheduledFor, originalSchedule),
       status: status as "DRAFT" | "IN_REVIEW" | "SCHEDULED" | "PUBLISHED" | "ARCHIVED",
       changeNote: saveNote || "Обновление SEO и метаданных",
       // Оптимистичная блокировка: сервер отклонит сохранение чужой версии кодом CONFLICT.
@@ -679,7 +681,16 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           </label>
           <label className="block" htmlFor="seo-scheduled">
             <span className="mb-1 block text-xs font-semibold opacity-70">Запланировать на</span>
-            <input id="seo-scheduled" type="datetime-local" value={scheduledFor} onChange={(e) => setScheduledFor(e.target.value)} className="w-full rounded-sm border bg-transparent px-3 py-1.5 text-sm outline-none focus:border-accent" />
+            <input
+              id="seo-scheduled"
+              type="datetime-local"
+              value={scheduledFor}
+              onChange={(e) => {
+                setOriginalSchedule(null);
+                setScheduledFor(e.target.value);
+              }}
+              className="w-full rounded-sm border bg-transparent px-3 py-1.5 text-sm outline-none focus:border-accent"
+            />
           </label>
           <label className="block" htmlFor="seo-status">
             <span className="mb-1 block text-xs font-semibold opacity-70">Статус</span>

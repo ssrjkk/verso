@@ -27,9 +27,12 @@ export function toDateTimeLocalValue(value: string | Date | null | undefined): s
  * расписание» и даёт `null`. Некорректная дата — ошибка, а не тихая очистка:
  * иначе опечатка/битый ввод молча сбрасывал бы запланированную публикацию.
  */
-export function dateTimeLocalToIso(value: string): string | null {
+export function dateTimeLocalToIso(value: string, original?: string | Date | null): string | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
+  // The minute-only input cannot represent seconds or distinguish the two
+  // occurrences of a wall-clock minute during an autumn clock change.
+  if (original && toDateTimeLocalValue(original) === trimmed) return new Date(original).toISOString();
   const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) {
     throw new Error("Некорректная дата");

@@ -230,7 +230,8 @@ export function EntryForm({
     parseFieldValues(initial?.fieldsJson),
   );
   const [tags, setTagsInput] = useState((initial?.tags ?? []).join(", "));
-  const [scheduledFor, setScheduledFor] = useState(toDateTimeLocalValue(initial?.scheduledFor));
+  const [originalSchedule, setOriginalSchedule] = useState(initial?.scheduledFor);
+  const [scheduledFor, setScheduledFor] = useState(toDateTimeLocalValue(originalSchedule));
   const [seoTitle, setSeoTitle] = useState(initial?.seoTitle ?? "");
   const [seoDescription, setSeoDescription] = useState(initial?.seoDescription ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -298,7 +299,7 @@ export function EntryForm({
     setErrors({});
 
     const finalSlug = slug.trim() !== "" ? slugify(slug) : undefined;
-    const scheduledIso = dateTimeLocalToIso(scheduledFor);
+    const scheduledIso = dateTimeLocalToIso(scheduledFor, originalSchedule);
     const extras: { seoTitle?: string; seoDescription?: string; scheduledFor?: string | null } = {
       ...(seoTitle.trim() !== "" ? { seoTitle: seoTitle.trim() } : {}),
       ...(seoDescription.trim() !== "" ? { seoDescription: seoDescription.trim() } : {}),
@@ -451,7 +452,10 @@ export function EntryForm({
             id="entry-scheduled"
             type="datetime-local"
             value={scheduledFor}
-            onChange={(e) => setScheduledFor(e.target.value)}
+            onChange={(e) => {
+              setOriginalSchedule(null);
+              setScheduledFor(e.target.value);
+            }}
             className={inputCls}
           />
         </div>
