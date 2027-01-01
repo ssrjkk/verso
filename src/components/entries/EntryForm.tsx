@@ -1,7 +1,7 @@
 "use client";
 
 import { errorReason } from "@/lib/trpc-error";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import { trpc } from "@/trpc/client";
 import { slugify } from "@/lib/slug";
@@ -214,6 +214,9 @@ export function EntryForm({
   // Если создание прошло, а следующий шаг (SEO/теги) упал, повторное нажатие
   // обязано обновлять уже созданную запись, а не плодить дубль.
   const [createdId, setCreatedId] = useState<string | null>(null);
+  // Advance the optimistic version only to acknowledged entry create/update writes.
+  // A later failure (e.g. tags) must not stale our own successful save.
+  const expectedVersion = useRef(initial?.updatedAt);
   const editingId = initial?.id ?? createdId ?? undefined;
   const inEditMode = Boolean(editingId);
   const { data: collections } = trpc.collection.list.useQuery();
@@ -314,7 +317,7 @@ export function EntryForm({
     try {
       let id = editingId;
       if (editingId) {
-        await updateEntry.mutateAsync({
+        const updated = await updateEntry.mutateAsync({
           id: editingId,
           title,
           ...(finalSlug ? { slug: finalSlug } : {}),
@@ -326,10 +329,11 @@ export function EntryForm({
           seoDescription: seoDescription.trim(),
           ...extras,
           // Кто-то мог сохраниться раньше: CONFLICT вместо тихой потери правок.
-          expectedUpdatedAt: initial?.updatedAt
-            ? new Date(initial.updatedAt).toISOString()
+          expectedUpdatedAt: expectedVersion.current
+            ? new Date(expectedVersion.current).toISOString()
             : undefined,
         });
+        expectedVersion.current = updated.updatedAt;
       } else {
         const created = await createEntry.mutateAsync({
           collectionId,
@@ -342,8 +346,14 @@ export function EntryForm({
         // Запоминаем сразу: если следующий шаг упадёт, повторная попытка
         // пойдёт в update, а не создаст вторую запись.
         setCreatedId(created.id);
+        expectedVersion.current = created.updatedAt;
         if (Object.keys(extras).length > 0) {
-          await updateEntry.mutateAsync({ id: created.id, ...extras });
+          const updated = await updateEntry.mutateAsync({
+            id: created.id,
+            ...extras,
+            expectedUpdatedAt: new Date(created.updatedAt).toISOString(),
+          });
+          expectedVersion.current = updated.updatedAt;
         }
       }
       if (id) {
