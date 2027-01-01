@@ -42,6 +42,7 @@ export default function MediaPage() {
   const [error, setError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: string; filename: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const uploadInFlight = useRef(false);
 
   const listQuery = trpc.media.list.useQuery(
     {
@@ -83,24 +84,60 @@ export default function MediaPage() {
   }
 
   async function handleFiles(files: FileList | null) {
-    if (!files?.length) return;
+    if (!files?.length || uploadInFlight.current) return;
+    const batch = Array.from(files);
+    uploadInFlight.current = true;
     setError(null);
     setUploading(true);
+    let uploaded = 0;
+    const rejected: string[] = [];
+    const uncertain: string[] = [];
     try {
-      for (const f of Array.from(files)) {
-        const form = new FormData();
-        form.append("file", f);
-        form.append("folder", uploadFolder);
-        form.append("altText", altText);
-        const res = await fetch("/api/upload", { method: "POST", body: form });
-        const json = await res.json();
-        if (!res.ok) throw new Error(json.error ?? "Ошибка загрузки");
+      for (const f of batch) {
+        try {
+          const form = new FormData();
+          form.append("file", f);
+          form.append("folder", uploadFolder);
+          form.append("altText", altText);
+          const res = await fetch("/api/upload", { method: "POST", body: form });
+          if (!res.ok) {
+            const json = await res.json().catch(() => null);
+            const reason = typeof json?.error === "string" ? json.error : `HTTP ${res.status}`;
+            // A gateway/server error may come after a write. Do not promise
+            // that a retry is safe or silently send the file again.
+            (res.status >= 500 ? uncertain : rejected).push(`${f.name}: ${reason}`);
+            continue;
+          }
+          const json = await res.json();
+          if (res.status !== 201 || typeof json?.asset?.id !== "string" || !json.asset.id.trim()) {
+            uncertain.push(`${f.name}: Ответ сервера не подтвердил сохранение`);
+            continue;
+          }
+          uploaded++;
+        } catch (e) {
+          // A lost response means we cannot know whether the asset was stored.
+          uncertain.push(`${f.name}: ${errorReason(e, "Ошибка загрузки")}`);
+        }
       }
-      await Promise.all([utils.media.list.invalidate(), utils.media.stats.invalidate()]);
-      if (fileRef.current) fileRef.current.value = "";
-    } catch (e) {
-      setError(errorReason(e, "Ошибка загрузки"));
+
+      const details: string[] = [];
+      if (rejected.length) details.push(`Отклонено: ${rejected.join("; ")}.`);
+      if (uncertain.length) {
+        details.push(`Не подтверждено: ${uncertain.join("; ")}. Проверьте медиатеку перед повторной загрузкой этих файлов.`);
+      }
+      if (uploaded || uncertain.length) {
+        const refresh = await Promise.allSettled([
+          utils.media.list.invalidate(undefined, undefined, { throwOnError: true }),
+          utils.media.stats.invalidate(undefined, undefined, { throwOnError: true }),
+        ]);
+        if (refresh.some((result) => result.status === "rejected")) {
+          details.push("Не удалось обновить медиатеку. Обновите страницу перед повторной загрузкой.");
+        }
+      }
+      if (details.length) setError(`Загружено: ${uploaded} из ${batch.length}. ${details.join(" ")}`);
     } finally {
+      if (fileRef.current) fileRef.current.value = "";
+      uploadInFlight.current = false;
       setUploading(false);
     }
   }
@@ -119,6 +156,8 @@ export default function MediaPage() {
               id="media-upload"
               type="file"
               multiple
+              disabled={uploading}
+              aria-busy={uploading}
               accept="image/*,application/pdf,video/*"
               onChange={(e) => handleFiles(e.target.files)}
               className="text-sm"
