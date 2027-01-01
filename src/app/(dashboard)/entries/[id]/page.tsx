@@ -19,6 +19,8 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { trpc } from "@/trpc/client";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@/server/routers/_app";
 import BlockRender from "@/components/blocks/BlockRender";
 import BlockEditor from "@/components/blocks/BlockEditor";
 import { ConfirmDialog } from "@/components/modal";
@@ -234,6 +236,66 @@ const STATUS_LABELS: Record<string, string> = {
   ARCHIVED: "В архиве",
 };
 
+// Only the persisted metadata read by the form can authorize a write. A
+// refetch may contain a newer version while all of the local inputs are stale.
+type EntryMetadataSource = Pick<NonNullable<inferRouterOutputs<AppRouter>["entry"]["get"]>,
+  "id" | "collectionId" | "authorId" | "stageId" | "fieldsJson" | "title" | "slug" | "excerpt"
+  | "seoTitle" | "seoDescription" | "ogImageUrl" | "canonicalUrl" | "noIndex" | "scheduledFor"
+  | "status" | "publishedAt" | "updatedAt"
+>;
+
+function metadataSnapshot(entry: EntryMetadataSource) {
+  return {
+    version: new Date(entry.updatedAt).toISOString(),
+    fields: {
+      id: entry.id,
+      collectionId: entry.collectionId,
+      authorId: entry.authorId,
+      stageId: entry.stageId,
+      fieldsJson: entry.fieldsJson,
+      title: entry.title,
+      slug: entry.slug,
+      excerpt: entry.excerpt,
+      seoTitle: entry.seoTitle,
+      seoDescription: entry.seoDescription,
+      ogImageUrl: entry.ogImageUrl,
+      canonicalUrl: entry.canonicalUrl,
+      noIndex: entry.noIndex,
+      // Compare the stored instant, not the minute-only datetime-local field.
+      scheduledFor: entry.scheduledFor == null ? null : new Date(entry.scheduledFor).toISOString(),
+      status: entry.status,
+      publishedAt: entry.publishedAt == null ? null : new Date(entry.publishedAt).toISOString(),
+    },
+  };
+}
+
+type MetadataSnapshot = ReturnType<typeof metadataSnapshot>;
+
+function sameMetadata(left: MetadataSnapshot, right: MetadataSnapshot) {
+  // Fixed property order and scalar values; fieldsJson is the exact stored
+  // string. Do not equate null and empty strings or truncate timestamps.
+  return JSON.stringify(left.fields) === JSON.stringify(right.fields);
+}
+
+function sameMetadataExceptPublication(left: MetadataSnapshot, right: MetadataSnapshot) {
+  return sameMetadata(
+    left,
+    { ...right, fields: { ...right.fields, status: left.fields.status, publishedAt: left.fields.publishedAt } },
+  );
+}
+
+function expectedMetadataVersion(baseline: MetadataSnapshot, current: MetadataSnapshot | null) {
+  if (current) {
+    // Block and tag writes may legitimately advance updatedAt without changing
+    // metadata. Rebase only after an exact comparison; the server's CAS still
+    // catches anything written after this query. Never downgrade an own ACK.
+    if (Date.parse(current.version) >= Date.parse(baseline.version) && sameMetadata(baseline, current)) {
+      return current.version;
+    }
+  }
+  return baseline.version;
+}
+
 export default function EntryBuilderPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const utils = trpc.useUtils();
@@ -269,6 +331,8 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
   const [scheduledFor, setScheduledFor] = useState("");
   const [status, setStatus] = useState("DRAFT");
   const [seoHydrated, setSeoHydrated] = useState(false);
+  const [seoBaseline, setSeoBaseline] = useState<MetadataSnapshot | null>(null);
+  const publishStart = useRef<{ baseline: MetadataSnapshot; status: string } | null>(null);
 
   const slugValid = slug.trim() === "" || isValidSlug(slug.trim());
 
@@ -331,6 +395,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     setOriginalSchedule(e.scheduledFor);
     setScheduledFor(toDateTimeLocalValue(e.scheduledFor));
     setStatus(e.status ?? "DRAFT");
+    setSeoBaseline(metadataSnapshot(e));
     setSeoHydrated(true);
   }
 
@@ -358,18 +423,33 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     onError: (err) => setFeedback({ tone: "error", text: `Ошибка сохранения: ${errorReason(err)}` }),
   });
   const updateEntry = trpc.entry.update.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
+      // Acknowledge precisely the write that succeeded, not a later refetch.
+      // Keep local inputs: a user may have continued typing during the request.
+      setSeoBaseline(metadataSnapshot(saved));
       setFeedback({ tone: "ok", text: "Запись обновлена" });
       await utils.entry.get.invalidate({ id });
     },
     onError: (err) => setFeedback({ tone: "error", text: `Ошибка обновления: ${errorReason(err)}` }),
   });
   const publishEntry = trpc.entry.publish.useMutation({
-    onSuccess: async () => {
+    onSuccess: async (published) => {
+      const request = publishStart.current;
+      publishStart.current = null;
+      const receipt = metadataSnapshot(published);
+      if (request && sameMetadataExceptPublication(request.baseline, receipt)) {
+        // Only the explicit status change is acknowledged. A concurrent
+        // change to other metadata must still conflict with the stale form.
+        setSeoBaseline(receipt);
+        setStatus((current) => current === request.status ? receipt.fields.status : current);
+      }
       setFeedback({ tone: "ok", text: "Запись опубликована" });
       await utils.entry.get.invalidate({ id });
     },
-    onError: (err) => setFeedback({ tone: "error", text: `Ошибка публикации: ${errorReason(err)}` }),
+    onError: (err) => {
+      publishStart.current = null;
+      setFeedback({ tone: "error", text: `Ошибка публикации: ${errorReason(err)}` });
+    },
   });
   const restoreRevision = trpc.entry.restoreRevision.useMutation({
     onSuccess: async () => {
@@ -434,7 +514,12 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     ]);
   }
 
+  // Block writes also advance the entry version. Let the awaited refetch
+  // finish before another local write chooses its metadata token.
+  const writeBusy = saveBlocks.isPending || updateEntry.isPending || publishEntry.isPending || restoreRevision.isPending;
+
   function handleSave() {
+    if (writeBusy) return;
     setFeedback(null);
     sentCids.current = blocks.map((b) => b.cid);
     saveBlocks.mutate({
@@ -449,7 +534,22 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
     });
   }
 
+  function handlePublish() {
+    if (!seoBaseline || writeBusy) return;
+    publishStart.current = { baseline: seoBaseline, status };
+    publishEntry.mutate({ id });
+  }
+
   function handleSeoSave() {
+    if (!seoBaseline || writeBusy) return;
+    const latest = entryQuery.data ? metadataSnapshot(entryQuery.data) : null;
+    // A timestamp alone cannot distinguish two writes in the same millisecond.
+    // If a refetch proves that the content differs even at the same timestamp,
+    // fail closed instead of sending a token the server would mistakenly accept.
+    if (latest && latest.version === seoBaseline.version && !sameMetadata(seoBaseline, latest)) {
+      setFeedback({ tone: "error", text: "Запись изменена другим пользователем. Обновите страницу и повторите." });
+      return;
+    }
     setFeedback(null);
     updateEntry.mutate({
       id,
@@ -467,12 +567,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
       scheduledFor: dateTimeLocalToIso(scheduledFor, originalSchedule),
       status: status as "DRAFT" | "IN_REVIEW" | "SCHEDULED" | "PUBLISHED" | "ARCHIVED",
       changeNote: saveNote || "Обновление SEO и метаданных",
-      // Оптимистичная блокировка: сервер отклонит сохранение чужой версии кодом CONFLICT.
-      expectedUpdatedAt: entry?.updatedAt
-        ? entry.updatedAt instanceof Date
-          ? entry.updatedAt.toISOString()
-          : String(entry.updatedAt)
-        : undefined,
+      expectedUpdatedAt: expectedMetadataVersion(seoBaseline, latest),
     });
   }
 
@@ -525,7 +620,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           <button
             type="button"
             onClick={handleSave}
-            disabled={saveBlocks.isPending}
+            disabled={writeBusy}
             className="rounded-sm bg-accent-strong px-5 py-2 text-sm font-bold text-white hover:bg-accent-deep disabled:opacity-50"
           >
             {saveBlocks.isPending ? "Сохранение…" : "Сохранить блоки"}
@@ -718,7 +813,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           <button
             type="button"
             onClick={handleSeoSave}
-            disabled={updateEntry.isPending || !slugValid}
+            disabled={writeBusy || !seoBaseline || !slugValid}
             aria-busy={updateEntry.isPending}
             className="rounded-sm border border-accent px-5 py-2 text-sm font-bold text-accent-ink hover:bg-accent/10 disabled:opacity-50 dark:text-accent-soft"
           >
@@ -726,8 +821,8 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           </button>
           <button
             type="button"
-            onClick={() => publishEntry.mutate({ id })}
-            disabled={publishEntry.isPending}
+            onClick={handlePublish}
+            disabled={writeBusy || !seoBaseline}
             aria-busy={publishEntry.isPending}
             className="rounded-sm bg-accent-strong px-5 py-2 text-sm font-bold text-white hover:bg-accent-deep disabled:opacity-50"
           >
@@ -759,7 +854,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
                       note: r.changeNote ?? "без комментария",
                     })
                   }
-                  disabled={restoreRevision.isPending || idx === 0}
+                  disabled={writeBusy || idx === 0}
                   title={idx === 0 ? "Текущая версия" : `Откатить к v${r.version}`}
                   aria-label={idx === 0 ? `Текущая версия v${r.version}` : `Откатить к версии ${r.version}`}
                   className="ml-auto rounded-sm border px-3 py-1 text-xs font-semibold hover:border-accent disabled:opacity-50"
@@ -794,7 +889,7 @@ export default function EntryBuilderPage({ params }: { params: Promise<{ id: str
           }
           confirmLabel="Откатить"
           destructive
-          pending={restoreRevision.isPending}
+          pending={writeBusy}
           onConfirm={() =>
             restoreRevision.mutate({ entryId: id, revisionId: pendingRestore.revisionId })
           }
